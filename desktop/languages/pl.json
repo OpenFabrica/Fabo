@@ -1037,5 +1037,6 @@
   "layers": "warstwy",
   "settings": "ustawienia",
   "skipped": "pominięty",
-  "the image's settings": "ustawienia obrazu"
+  "the image's settings": "ustawienia obrazu",
+  "Holds images, containers and volumes. It can only grow.": "Przechowuje obrazy, kontenery i wolumeny. Można go tylko powiększyć."
 }

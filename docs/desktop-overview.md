@@ -165,8 +165,8 @@ The window is a light grey shell holding the title strip and the sidebar, with t
   five busiest containers, and the last hour's events.
 - **Settings.** Six sections laid out as Fabo's are, each row a title, an
   explanation and its control. Appearance is described above. Resources
-  starts or turns off the engine and saves the VM's CPUs and memory through
-  `/fabo/resources`; when a running VM still has its old size it offers a
+  starts or turns off the engine and saves the VM's CPUs, memory and, for an
+  engine that reports one, data disk size through `/fabo/resources`; when a running VM still has its old size it offers a
   restart, which is `/fabo/sleep` followed by `/fabo/wake`. Network picks the VM's network
   mode (saved with the VM's size through `/fabo/resources`, offering the
   same restart) and edits the proxy through `/fabo/proxy`. Engines that
@@ -827,6 +827,21 @@ once for each directory it should share. Both `-v` and
 `--mount` requires an existing source. The daemon stores the original
 host path for inspect and resolves it again at each start. A source
 whose resolved path is outside the configured shares is rejected.
+
+The data disk is a sparse raw ext4 image (`<state>/data.img`), unpacked
+from the 64 GiB template on the first start. Its size is `disk_gb` in
+`vm-settings.json`, set through `/fabo/resources` (and imported from
+Kiri's `vm.json`); it applies at the next boot. Before each boot the
+daemon extends the image to that size, which only adds a hole, and after
+mounting it the guest grows ext4 online (`EXT4_IOC_RESIZE_FS`) to the
+device size. The disk never shrinks: `GET /fabo/resources` reports
+`disk_gb` (the larger of the setting and the image), `running_disk_gb`
+(the size the running VM booted with, 0 while asleep), and `min_disk_gb`
+/ `max_disk_gb` (the image's size up to 1024 GiB, or the setting if
+larger); a POST outside that range is rejected, and one without
+`disk_gb` keeps the saved size. A VM without `-disk` reports none of
+these fields and rejects `disk_gb`. A failed resize in the guest is
+logged to the console and the VM keeps the old size.
 
 Local named volumes on macOS require `-disk`. The daemon stores volume
 metadata and container references in its state directory. The guest

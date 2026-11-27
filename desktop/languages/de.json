@@ -1037,5 +1037,6 @@
   "layers": "Layer",
   "settings": "Einstellungen",
   "skipped": "übersprungen",
-  "the image's settings": "die Einstellungen des Images"
+  "the image's settings": "die Einstellungen des Images",
+  "Holds images, containers and volumes. It can only grow.": "Enthält Images, Container und Volumes. Lässt sich nur vergrößern."
 }

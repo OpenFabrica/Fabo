@@ -45,6 +45,15 @@ type fakeEngine struct {
 	billingError      bool
 	accountReads      int
 	accountBackground bool
+	// resources is what GET /fabo/resources answers; empty means a VM
+	// without a disk size.
+	resources string
+}
+
+func (f *fakeEngine) resourcesBody() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.resources
 }
 
 // fakeShare is the default /fabo/share: signed in, one live link with
@@ -270,6 +279,8 @@ func newFakeEngine(t *testing.T) (*fakeEngine, *desktop) {
 			fmt.Fprint(w, `[{"Id":"n-shop","Name":"shop_default","Driver":"bridge","Created":"2026-11-01T10:00:00Z","IPAM":{"Config":[{"Subnet":"172.18.0.0/16","Gateway":"172.18.0.1"}]}},
 			 {"Id":"n-bridge","Name":"bridge","Driver":"bridge","IPAM":{"Config":[{"Subnet":"172.17.0.0/16","Gateway":"172.17.0.1"}]}},
 			 {"Id":"n-host","Name":"host","Driver":"host"},{"Id":"n-none","Name":"none","Driver":"null"}]`)
+		case path == "/fabo/resources" && r.Method == http.MethodGet && f.resourcesBody() != "":
+			fmt.Fprint(w, f.resourcesBody())
 		case path == "/fabo/resources":
 			fmt.Fprint(w, `{"cpus":4,"memory_mib":8192,"network":"user","running_cpus":4,"running_memory_mib":8192,"running_network":"user","awake":true,"max_cpus":10,"max_memory_mib":32768}`)
 		case strings.HasSuffix(path, "/stats"):
@@ -1109,6 +1120,86 @@ func TestRestartAppliesSavedResources(t *testing.T) {
 	}
 	if got := f.changed(); len(got) != 2 || got[0] != "POST /fabo/sleep" || got[1] != "POST /fabo/wake" {
 		t.Fatalf("requests: %v", got)
+	}
+}
+
+// The disk slider appears only for an engine that reports a data disk, and
+// its size is posted with the CPUs and memory.
+func TestDiskSizeIsSavedFromSettings(t *testing.T) {
+	f, s := newFakeEngine(t)
+	s.navigate(settingsPage)
+	s.settingsTab = 1
+	tt := ui.NewTester(s.view, 1180, 760)
+	if _, found := tt.Find("Holds images, containers and volumes. It can only grow."); found {
+		t.Fatal("a disk slider was shown for an engine without a disk")
+	}
+	s.cpus, s.memory = 6, 12
+	tt.Frame()
+	if err := tt.Click("Save"); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(f.body(), "disk_gb") {
+		t.Fatalf("a disk size was sent to an engine without a disk: %s", f.body())
+	}
+
+	f, s = newFakeEngine(t)
+	s.navigate(settingsPage)
+	s.settingsTab = 1
+	tt = ui.NewTester(s.view, 1180, 760)
+	s.res.Disk, s.res.RunningDisk, s.res.MinDisk, s.res.MaxDisk = 64, 64, 64, 1024
+	s.diskGB = 64
+	tt.Frame()
+	if m := has(tt, "Holds images, containers and volumes. It can only grow.", "64 GB"); m != "" {
+		t.Fatalf("missing %q in %q", m, tt.Texts())
+	}
+	if _, found := tt.Find("Restart VM to apply"); found {
+		t.Fatal("a restart was offered with nothing pending")
+	}
+	s.diskGB = 128
+	tt.Frame()
+	if err := tt.Click("Save"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.changed(); len(got) != 1 || !strings.Contains(f.body(), `"disk_gb":128`) || !strings.Contains(f.body(), `"cpus":4`) {
+		t.Fatalf("requests: %v %s", got, f.body())
+	}
+	// A size saved elsewhere reaches the untouched slider, and saving
+	// only the CPUs posts no disk size.
+	s.res.Disk, s.res.RunningDisk, s.res.MinDisk, s.res.MaxDisk = 64, 64, 64, 1024
+	s.diskGB = 64
+	f.mu.Lock()
+	f.resources = `{"cpus":4,"memory_mib":8192,"running_cpus":4,"running_memory_mib":8192,"awake":true,"max_cpus":10,"max_memory_mib":32768,"disk_gb":200,"running_disk_gb":64,"min_disk_gb":64,"max_disk_gb":1024}`
+	f.mu.Unlock()
+	s.refresh()
+	tt.Frame()
+	if s.diskGB != 200 {
+		t.Fatalf("the slider kept %v after the engine saved 200", s.diskGB)
+	}
+	s.cpus = 5
+	tt.Frame()
+	if err := tt.Click("Save"); err != nil {
+		t.Fatal(err)
+	}
+	if body := f.body(); !strings.Contains(body, `"cpus":5`) || strings.Contains(body, "disk_gb") {
+		t.Fatalf("a CPU-only save posted %s", body)
+	}
+
+	// Saved but not yet booted with: the restart is offered. The save
+	// reloaded the fake engine's sizes, which have no disk.
+	s.res.Disk, s.res.RunningDisk, s.res.MinDisk, s.res.MaxDisk = 128, 64, 64, 1024
+	s.diskGB = 128
+	tt.Frame()
+	if _, found := tt.Find("Restart VM to apply"); !found {
+		t.Fatal("no restart was offered for a disk size the VM does not run with")
+	}
+	// A disk at the largest size leaves the slider no range; it holds
+	// its value and offers nothing to save.
+	s.res.Disk, s.res.RunningDisk, s.res.MinDisk, s.res.MaxDisk = 1024, 1024, 1024, 1024
+	s.diskGB = 1024
+	tt.Frame()
+	tt.Frame()
+	if s.diskGB != 1024 || !tt.HasText("1024 GB") {
+		t.Fatalf("an empty range moved the disk to %v", s.diskGB)
 	}
 }
 

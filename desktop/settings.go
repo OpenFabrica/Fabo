@@ -112,7 +112,7 @@ func (s *desktop) loadSettings() {
 				}
 			}
 			if s.resOK = resErr == nil && res.CPUs > 0; s.resOK {
-				s.res, s.cpus, s.memory = res, float64(res.CPUs), float64(res.Memory)/1024
+				s.res, s.cpus, s.memory, s.diskGB = res, float64(res.CPUs), float64(res.Memory)/1024, float64(res.Disk)
 				// WSL's default is half of what Windows reports, rarely a
 				// whole GB: the slider works in whole GB.
 				if host != nil {
@@ -550,12 +550,19 @@ func (s *desktop) resourcesPane(c *ui.Context, p palette) {
 	}
 	r := s.res
 	s.resourceSliders(c, p, r)
+	sized := r.MaxDisk > 0
+	if sized {
+		pref(c, p, tr("磁盘", "Disk"), tr("存放镜像、容器和卷，只能调大。", "Holds images, containers and volumes. It can only grow."), func() {
+			ui.StepSlider(c.Key("disk"), &s.diskGB, float64(r.MinDisk), float64(max(r.MinDisk, r.MaxDisk)), 1).Label(tr("磁盘", "Disk")).Width(200).Cursor(ui.CursorPointer)
+			ui.Text(c, fmt.Sprintf("%.0f GB", s.diskGB)).Width(52).Font(mono).FontSize(12).FontFeatures("tnum").TextColor(p.text)
+		})
+	}
 
-	cpus, memory := int(s.cpus), int(s.memory)*1024
-	changed := cpus != r.CPUs || memory != r.Memory
+	cpus, memory, disk := int(s.cpus), int(s.memory)*1024, int(s.diskGB)
+	changed := cpus != r.CPUs || memory != r.Memory || sized && disk != r.Disk
 	// A running VM keeps the size it started with, so saved values that
 	// differ from the running ones wait for a restart.
-	stale := r.Awake && (r.RunningCPUs != r.CPUs || r.RunningMemory != r.Memory)
+	stale := r.Awake && (r.RunningCPUs != r.CPUs || r.RunningMemory != r.Memory || sized && r.RunningDisk != r.Disk)
 	ui.Row(c.Key("apply")).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 		running := tr("虚拟机在休眠，下次启动时使用这些设置。", "The VM is asleep; it starts with these next time.")
 		if r.Awake {
@@ -570,7 +577,13 @@ func (s *desktop) resourcesPane(c *ui.Context, p palette) {
 			}
 		}
 		if button(c.Key("save"), p, tr("保存", "Save"), "", primaryButton, !changed || s.working["resources"]) {
-			s.do("resources", engineAction{http.MethodPost, "/fabo/resources", map[string]int{"cpus": cpus, "memory_mib": memory}},
+			body := map[string]int{"cpus": cpus, "memory_mib": memory}
+			// Only a size the user changed, and only to an engine that
+			// reported a disk: others reject the field.
+			if sized && disk != r.Disk {
+				body["disk_gb"] = disk
+			}
+			s.do("resources", engineAction{http.MethodPost, "/fabo/resources", body},
 				tr("已保存，虚拟机下次启动时生效", "Saved. The VM uses these from its next start"))
 		}
 	})

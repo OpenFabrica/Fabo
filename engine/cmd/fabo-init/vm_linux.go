@@ -227,7 +227,15 @@ func prepareVM() error {
 	}
 	const disk = "/dev/vda"
 	if _, err := os.Stat(disk); err == nil {
-		return mountVM(disk, "/var/lib/fabo", "ext4", unix.MS_NOATIME, "noinit_itable")
+		if err := mountVM(disk, "/var/lib/fabo", "ext4", unix.MS_NOATIME, "noinit_itable"); err != nil {
+			return err
+		}
+		// The host extends the backing file when the disk size setting
+		// grows; the filesystem follows here. A failure keeps the old size.
+		if err := growDisk(disk, "/var/lib/fabo"); err != nil {
+			log.Printf("grow VM data disk: %v", err)
+		}
+		return nil
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}

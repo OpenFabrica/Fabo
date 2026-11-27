@@ -1037,5 +1037,6 @@
   "layers": "レイヤー",
   "settings": "設定",
   "skipped": "スキップ",
-  "the image's settings": "イメージの設定"
+  "the image's settings": "イメージの設定",
+  "Holds images, containers and volumes. It can only grow.": "イメージ、コンテナ、ボリュームを保存します。拡張のみ可能です。"
 }

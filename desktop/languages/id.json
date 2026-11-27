@@ -1037,5 +1037,6 @@
   "layers": "layer",
   "settings": "pengaturan",
   "skipped": "dilewati",
-  "the image's settings": "pengaturan image"
+  "the image's settings": "pengaturan image",
+  "Holds images, containers and volumes. It can only grow.": "Menyimpan image, container, dan volume. Hanya bisa diperbesar."
 }

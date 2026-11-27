@@ -1037,5 +1037,6 @@
   "layers": "couches",
   "settings": "réglages",
   "skipped": "ignorée",
-  "the image's settings": "les réglages de l’image"
+  "the image's settings": "les réglages de l’image",
+  "Holds images, containers and volumes. It can only grow.": "Contient les images, conteneurs et volumes. Ne peut qu’être agrandi."
 }

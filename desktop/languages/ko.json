@@ -1037,5 +1037,6 @@
   "layers": "레이어",
   "settings": "설정",
   "skipped": "건너뜀",
-  "the image's settings": "이미지 설정"
+  "the image's settings": "이미지 설정",
+  "Holds images, containers and volumes. It can only grow.": "이미지, 컨테이너, 볼륨을 저장합니다. 늘리기만 할 수 있습니다."
 }

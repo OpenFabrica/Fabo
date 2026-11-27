@@ -209,6 +209,7 @@ type desktop struct {
 	settingsFor string
 	cpus        float64
 	memory      float64
+	diskGB      float64
 	// netMode is the network mode picked in Settings → Network, as an index
 	// into vmNetworkModes, until it is saved.
 	netMode    int
@@ -611,6 +612,11 @@ func (s *desktop) refresh() {
 			// On Windows the sizes are WSL's, read from fabo-win by
 			// loadSettings; the engine in WSL reports none.
 			if resErr == nil && s.host == nil {
+				// A disk size saved elsewhere moves a slider the user has
+				// not touched, so saving the CPUs does not post the old one.
+				if s.diskGB == float64(s.res.Disk) {
+					s.diskGB = float64(res.Disk)
+				}
 				s.res = res
 			}
 			if eventsErr == nil && page == overviewPage {

@@ -123,6 +123,10 @@ Linux 宿主和其余发行版的真实运行、完整 `tests/e2e.sh` 尚未复�
 
 验证：`make check` 通过；`desktop/testdata/builds` 是 buildx v0.38.1 对 Fabo 托管 BuildKit 的真实输出（成功、`RUN exit 3` 失败、两条 lint 警告、无名称的经典 `POST /build`），解析、builder 过滤、参数校验和页面交互都以它为准。隔离的 `~/.fabo-dev` 引擎 + 临时 `DOCKER_CONFIG` 上，`FABO_LIVE_SOCKET=… go -C desktop test -run TestLiveBuilds` 用真实 CLI 读出全部记录，逐条读取步骤、分层和安全扫描成功。构建进行中时 `history logs` 会跟随到构建结束，窗口因此只读 2 秒内已有的进度：实测进行中的构建显示为构建中，步骤在 2 秒内出现，按进程组结束后没有残留的 `docker-buildx` 进程；`-race` 构建的真实窗口在构建进行中打开构建页 30 秒，无竞态和崩溃（画面未人工查看）。未在 Linux / Windows 窗口上运行。
 
+### VM 数据盘大小（2026-11-27 对齐）
+
+对照上游 `crates/kiri/src/guest/disk.rs`、`crates/kiri-init/src/linux/disk.rs` 和 `daemon/api.rs` 的 `disk_gb`。设置 → 资源新增「磁盘」滑块，只能调大，下次启动虚拟机时生效；`fabo migrate` 会带上 Kiri `vm.json` 的 `disk_gb`。宿主在每次启动 VM 前把稀疏的 `data.img` 扩到设定大小，guest 挂载后在线扩 ext4，不需要改线协议。实测（隔离的临时状态目录）：64 → 100 → 1024 GiB 两次扩容后容器内 `df` 分别为 97.9G、1007.4G，卷里的文件保留，镜像文件仍是稀疏的；调小被拒绝。上游的 `KIRI_DISK_GB` 环境变量覆盖没有对齐。
+
 ### 待对齐功能
 
 下面只列当前仍有实现差异的范围；已实现但缺少实机覆盖的内容另列于「待补验证」。容器环境与端口设置、仓库登录及认证拉取、Kubernetes 基本管理已随 `6c93c03` 完成，连续终端与日志由上述增量补齐，不再作为整组缺失功能；范围和限制见 [桌面高级操作](desktop-advanced.md)。

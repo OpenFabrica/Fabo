@@ -1037,5 +1037,6 @@
   "layers": "capas",
   "settings": "configuración",
   "skipped": "omitido",
-  "the image's settings": "la configuración de la imagen"
+  "the image's settings": "la configuración de la imagen",
+  "Holds images, containers and volumes. It can only grow.": "Guarda imágenes, contenedores y volúmenes. Solo puede crecer."
 }

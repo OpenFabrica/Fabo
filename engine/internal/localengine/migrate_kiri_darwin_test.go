@@ -63,7 +63,7 @@ func TestMigrationRejectsSettingsWithoutPublishing(t *testing.T) {
 	if err := os.Mkdir(config, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(config, "vm.json"), []byte(`{"cpus":3,"memory_mib":2048}`), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(config, "vm.json"), []byte(`{"cpus":3,"memory_mib":2048,"disk_gb":128}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(config, "domains.json"), []byte(`{"http":9000,"https":9000}`), 0600); err != nil {
@@ -73,7 +73,7 @@ func TestMigrationRejectsSettingsWithoutPublishing(t *testing.T) {
 	_, err := MigrateRust(t.Context(), KiriMigration{
 		Snapshot: source, Destination: destination, SourceSocket: filepath.Join(base, "old.sock"),
 		SourceConfig: config, ValidateVM: func(vm VMSettings) error {
-			validated = vm.CPUs == 3 && vm.MemoryMiB == 2048
+			validated = vm.CPUs == 3 && vm.MemoryMiB == 2048 && vm.DiskGB == 128
 			return nil
 		},
 	})

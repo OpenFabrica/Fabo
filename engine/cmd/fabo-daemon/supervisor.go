@@ -24,7 +24,9 @@ import (
 type vmConfiguration struct {
 	minCPU, maxCPU       uint
 	minMemory, maxMemory uint64
-	settings             localengine.VMSettings
+	// disk is the VM data disk image; "" when the VM has none.
+	disk     string
+	settings localengine.VMSettings
 }
 
 func (v *vmConfiguration) validate(settings localengine.VMSettings) error {
@@ -36,6 +38,11 @@ func (v *vmConfiguration) validate(settings localengine.VMSettings) error {
 	}
 	if !localengine.ValidVMNetwork(settings.Network) {
 		return fmt.Errorf("network must be %q or %q", localengine.VMNetworkUser, localengine.VMNetworkNAT)
+	}
+	// Only the range a file can hold: a saved or imported size below the
+	// disk is harmless, as the disk never shrinks.
+	if !validDiskGB(settings.DiskGB) {
+		return fmt.Errorf("disk_gb is too large")
 	}
 	return nil
 }
@@ -50,6 +57,8 @@ type engineInstance struct {
 	requests sync.WaitGroup
 	inFlight int
 	boot     localengine.VMSettings
+	// diskGB is the data disk size in GiB the VM booted with; 0 without one.
+	diskGB uint64
 	// balloon drives this VM's memory; nil when it has none or it is off.
 	balloon *balloon
 }
@@ -259,9 +268,17 @@ func (s *supervisor) wakeLocked(explicit bool) error {
 
 	settings := localengine.VMSettings{}
 	options := s.options
+	var bootDisk uint64
 	if s.vm != nil {
 		settings = s.vm.settings
 		options = options.withVMSettings(settings)
+		// The previous VM is released, so nothing holds the disk open.
+		if s.vm.disk != "" {
+			if err := growDisk(s.vm.disk, settings.DiskGB); err != nil {
+				return err
+			}
+			bootDisk = diskGB(s.vm.disk)
+		}
 	}
 	ctx, cancel := context.WithCancel(s.ctx)
 	start := s.startGuest
@@ -302,7 +319,7 @@ func (s *supervisor) wakeLocked(explicit bool) error {
 		s.mu.Unlock()
 	}
 	s.mu.Lock()
-	instance := &engineInstance{engine: engine, handler: engine.Handler(), guest: guest, ctx: ctx, cancel: cancel, boot: settings, balloon: vmBalloon}
+	instance := &engineInstance{engine: engine, handler: engine.Handler(), guest: guest, ctx: ctx, cancel: cancel, boot: settings, diskGB: bootDisk, balloon: vmBalloon}
 	if vmBalloon != nil {
 		vmBalloon.stats = engine.GuestStats
 		// Ends with ctx, which shutdown cancels before it releases the VM.
@@ -734,15 +751,29 @@ func (s *supervisor) resources(w http.ResponseWriter, r *http.Request) {
 			CPUs      uint    `json:"cpus"`
 			MemoryMiB uint64  `json:"memory_mib"`
 			Network   *string `json:"network"`
+			DiskGB    *uint64 `json:"disk_gb"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&input); err != nil {
 			supervisorError(w, http.StatusBadRequest, err)
 			return
 		}
-		next := localengine.VMSettings{CPUs: input.CPUs, MemoryMiB: input.MemoryMiB, Network: s.vm.settings.Network, Stopped: s.vm.settings.Stopped}
-		// Clients that predate the network mode post only the size; keep the saved mode for them.
+		next := localengine.VMSettings{CPUs: input.CPUs, MemoryMiB: input.MemoryMiB, Network: s.vm.settings.Network, DiskGB: s.vm.settings.DiskGB, Stopped: s.vm.settings.Stopped}
+		// Clients that predate the network mode or the disk size post only
+		// the CPUs and memory; keep the saved values for them.
 		if input.Network != nil {
 			next.Network = *input.Network
+		}
+		if input.DiskGB != nil {
+			if s.vm.disk == "" {
+				supervisorError(w, http.StatusBadRequest, errors.New("this VM has no data disk"))
+				return
+			}
+			low, high := diskBounds(diskGB(s.vm.disk), s.vm.settings.DiskGB)
+			if *input.DiskGB < low || *input.DiskGB > high {
+				supervisorError(w, http.StatusBadRequest, fmt.Errorf("disk_gb must be between %d and %d", low, high))
+				return
+			}
+			next.DiskGB = *input.DiskGB
 		}
 		if err := s.vm.validate(next); err != nil {
 			supervisorError(w, http.StatusBadRequest, err)
@@ -764,9 +795,11 @@ func (s *supervisor) resources(w http.ResponseWriter, r *http.Request) {
 	active := s.isActiveLocked()
 	boot, runningNetwork := localengine.VMSettings{}, ""
 	var vmBalloon *balloon
+	var runningDisk uint64
 	if active {
 		boot, runningNetwork = s.current.boot, s.current.boot.NetworkMode()
 		vmBalloon = s.current.balloon
+		runningDisk = s.current.diskGB
 	}
 	bootErr := s.bootErr
 	s.mu.Unlock()
@@ -774,6 +807,15 @@ func (s *supervisor) resources(w http.ResponseWriter, r *http.Request) {
 		"cpus": s.vm.settings.CPUs, "memory_mib": s.vm.settings.MemoryMiB, "network": s.vm.settings.NetworkMode(),
 		"running_cpus": boot.CPUs, "running_memory_mib": boot.MemoryMiB, "running_network": runningNetwork, "awake": active,
 		"max_cpus": s.vm.maxCPU, "max_memory_mib": s.vm.maxMemory,
+	}
+	// Only for a VM with a data disk: the size it boots with next, the one
+	// it runs with, and the range Settings offers.
+	if s.vm.disk != "" {
+		current := diskGB(s.vm.disk)
+		low, high := diskBounds(current, s.vm.settings.DiskGB)
+		out["disk_gb"] = max(current, s.vm.settings.DiskGB)
+		out["running_disk_gb"] = runningDisk
+		out["min_disk_gb"], out["max_disk_gb"] = low, high
 	}
 	// While the balloon runs: what the VM may use now, and what its
 	// processes hold (0 until the first sample).

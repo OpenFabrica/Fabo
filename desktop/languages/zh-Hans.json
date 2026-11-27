@@ -1037,5 +1037,6 @@
   "layers": "层",
   "settings": "设置",
   "skipped": "跳过",
-  "the image's settings": "镜像的设置"
+  "the image's settings": "镜像的设置",
+  "Holds images, containers and volumes. It can only grow.": "存放镜像、容器和卷，只能调大。"
 }

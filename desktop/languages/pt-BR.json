@@ -1037,5 +1037,6 @@
   "layers": "camadas",
   "settings": "configurações",
   "skipped": "ignorada",
-  "the image's settings": "as configurações da imagem"
+  "the image's settings": "as configurações da imagem",
+  "Holds images, containers and volumes. It can only grow.": "Guarda imagens, contêineres e volumes. Só pode aumentar."
 }

@@ -1037,5 +1037,6 @@
   "layers": "katman",
   "settings": "ayarlar",
   "skipped": "atlandı",
-  "the image's settings": "imajın ayarları"
+  "the image's settings": "imajın ayarları",
+  "Holds images, containers and volumes. It can only grow.": "İmajları, konteynerleri ve birimleri tutar. Yalnızca büyütülebilir."
 }

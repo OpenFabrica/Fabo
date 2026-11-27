@@ -1037,5 +1037,6 @@
   "layers": "lớp",
   "settings": "cài đặt",
   "skipped": "bỏ qua",
-  "the image's settings": "cài đặt của image"
+  "the image's settings": "cài đặt của image",
+  "Holds images, containers and volumes. It can only grow.": "Chứa image, container và volume. Chỉ có thể tăng dung lượng."
 }

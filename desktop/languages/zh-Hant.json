@@ -1037,5 +1037,6 @@
   "layers": "層",
   "settings": "設定",
   "skipped": "略過",
-  "the image's settings": "映像檔的設定"
+  "the image's settings": "映像檔的設定",
+  "Holds images, containers and volumes. It can only grow.": "存放映像檔、容器和卷，只能調大。"
 }

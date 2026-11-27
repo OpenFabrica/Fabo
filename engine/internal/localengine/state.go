@@ -343,6 +343,9 @@ type VMSettings struct {
 	MemoryMiB uint64 `json:"memory_mib"`
 	// Network is the VM uplink mode; empty means VMNetworkUser.
 	Network string `json:"network,omitempty"`
+	// DiskGB is the requested VM data disk size in GiB; 0 keeps the size
+	// the disk has. The disk only grows, so a value below it has no effect.
+	DiskGB  uint64 `json:"disk_gb,omitempty"`
 	Stopped bool   `json:"stopped,omitempty"`
 }
 

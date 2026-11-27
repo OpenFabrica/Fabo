@@ -1037,5 +1037,6 @@
   "layers": "слоёв",
   "settings": "настройки",
   "skipped": "пропущен",
-  "the image's settings": "настройки образа"
+  "the image's settings": "настройки образа",
+  "Holds images, containers and volumes. It can only grow.": "Хранит образы, контейнеры и тома. Можно только увеличить."
 }

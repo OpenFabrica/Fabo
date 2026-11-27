@@ -124,6 +124,12 @@ type vmResources struct {
 	Awake          bool   `json:"awake"`
 	MaxCPUs        int    `json:"max_cpus"`
 	MaxMemory      int    `json:"max_memory_mib"`
+	// The VM data disk in GiB. MaxDisk is 0 when the engine has no disk
+	// to size: Linux, WSL, or an engine that predates the setting.
+	Disk        int `json:"disk_gb"`
+	RunningDisk int `json:"running_disk_gb"`
+	MinDisk     int `json:"min_disk_gb"`
+	MaxDisk     int `json:"max_disk_gb"`
 }
 
 type builderInfo struct {

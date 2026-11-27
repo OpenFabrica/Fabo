@@ -262,6 +262,7 @@ func (o guestOptions) vmConfiguration() *vmConfiguration {
 	return &vmConfiguration{
 		minCPU: uint(minCPU), maxCPU: uint(maxCPU),
 		minMemory: max(1024, (uint64(minMemory)+(1<<20)-1)>>20), maxMemory: uint64(maxMemory) >> 20,
+		disk:     o.disk,
 		settings: localengine.VMSettings{CPUs: o.cpus, MemoryMiB: o.memory},
 	}
 }
