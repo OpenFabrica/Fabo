@@ -214,6 +214,7 @@ type desktop struct {
 	// into vmNetworkModes, until it is saved.
 	netMode    int
 	cacheGB    string
+	keepDays   string
 	resOK      bool
 	proxy      proxyInfo
 	proxyDraft proxySettings

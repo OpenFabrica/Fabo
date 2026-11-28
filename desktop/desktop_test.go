@@ -303,7 +303,7 @@ func newFakeEngine(t *testing.T) (*fakeEngine, *desktop) {
 			fmt.Fprintf(w, `{"Type":"container","Action":"start","Actor":{"Attributes":{"name":"shop-api-1"}},"time":%d}`+"\n"+
 				`{"Type":"container","Action":"die","Actor":{"Attributes":{"name":"loki"}},"time":%d}`+"\n", now-240, now-360)
 		case path == "/system/df":
-			fmt.Fprint(w, `{"LayersSize":3113851290,"Containers":[{"SizeRw":325058560}],"Volumes":[{"Name":"shop_pgdata","UsageData":{"Size":432013312}},{"Name":"scratch","UsageData":{"Size":4096}}],"BuildCache":[{"Size":2254857830}]}`)
+			fmt.Fprint(w, `{"LayersSize":3113851290,"Containers":[{"SizeRw":325058560}],"Volumes":[{"Name":"shop_pgdata","UsageData":{"Size":432013312}},{"Name":"scratch","UsageData":{"Size":4096}}],"BuildCache":[{"Size":2254857830}],"FaboDisk":{"Total":68719476736,"Free":30064771072}}`)
 		case path == "/fabo/images/layers":
 			fmt.Fprint(w, `{"images":[{"layers":[{"by":"ADD rootfs.tar.xz /","size":8703180},{"by":"RUN apk add --no-cache nodejs","size":212013312},{"by":"CMD [\"node\"]","size":0,"empty":true}]}]}`)
 		case path == "/fabo/images/scan":
@@ -318,7 +318,7 @@ func newFakeEngine(t *testing.T) (*fakeEngine, *desktop) {
 			}
 			fmt.Fprint(w, `{"bomFormat":"CycloneDX","components":[]}`)
 		case path == "/fabo/builder":
-			fmt.Fprint(w, `{"cache_gb":20,"default_cache_gb":20,"cache_limit":21474836480,"idle_secs":600,"image":"moby/buildkit:v0.17.0","state":"running"}`)
+			fmt.Fprint(w, `{"cache_gb":20,"default_cache_gb":20,"cache_limit":21474836480,"idle_secs":600,"keep_days":30,"image":"moby/buildkit:v0.17.0","state":"running"}`)
 		case path == "/fabo/share/account":
 			f.mu.Lock()
 			f.accountReads++
@@ -1730,5 +1730,47 @@ func TestContainerDomainIsSavedFromSettings(t *testing.T) {
 	s.saveContainerSettings("domain")
 	if got := f.changed(); len(got) != 1 || got[0] != "POST /fabo/containers/c-api/domain" || !strings.Contains(f.body(), `"domain":"api.shop, admin.shop"`) {
 		t.Fatalf("requests: %v %s", got, f.body())
+	}
+}
+
+// The overview warns once the engine's disk has under 16 GiB or a quarter free,
+// and Settings → Builds shows the age after which unused cache goes.
+func TestLowDiskWarningAndCacheAge(t *testing.T) {
+	_, s := newFakeEngine(t)
+	d, err := s.engine.diskUsage(t.Context())
+	if err != nil || d.diskTotal != 68719476736 || d.diskFree != 30064771072 || d.low() {
+		t.Fatalf("disk report: %+v, %v", d, err)
+	}
+	if (&diskUsage{}).low() || (*diskUsage)(nil).low() {
+		t.Fatal("an engine that reports no disk is shown as low")
+	}
+	const warning = "left on the engine's disk"
+	shown := func(tt *ui.Tester) bool {
+		return slices.ContainsFunc(tt.Texts(), func(text string) bool { return strings.Contains(text, warning) })
+	}
+	s.navigate(overviewPage)
+	s.refresh()
+	s.disk = d
+	tt := ui.NewTester(s.view, 1180, 760)
+	if shown(tt) {
+		t.Fatalf("warning with 28 GB free: %q", tt.Texts())
+	}
+	// The state this was reported in: 13 GiB free of 63.
+	low := *d
+	low.diskFree = 13 << 30
+	s.disk = &low
+	tt.Frame()
+	if !shown(tt) {
+		t.Fatalf("no warning with 13 GB of 64 GB free: %q", tt.Texts())
+	}
+	if (&diskUsage{diskTotal: 8 << 30, diskFree: 3 << 30}).low() || !(&diskUsage{diskTotal: 1 << 40, diskFree: 15 << 30}).low() {
+		t.Fatal("threshold does not scale with the disk")
+	}
+	s.navigate(settingsPage)
+	s.settingsTab = 3
+	s.refresh()
+	tt = ui.NewTester(s.view, 1180, 760)
+	if m := has(tt, "Clear unused cache after", "days"); m != "" || s.keepDays != "30" {
+		t.Fatalf("missing %q, draft %q in %q", m, s.keepDays, tt.Texts())
 	}
 }

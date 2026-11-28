@@ -165,23 +165,45 @@ type containerProxyNetwork struct {
 	relayOptions []string
 }
 
-func (p *Proxy) containerEnv(vm, hostNetwork bool, env []string) ([]string, []string) {
-	return p.applyContainerProxy(vm, env, containerProxyNetwork{host: hostNetwork}, false)
+// containerProxy is what one start adds to a container's environment.
+type containerProxy struct {
+	// names are the hosts the container resolves on its own networks, which
+	// must not be sent to the proxy: NO_PROXY has no rule for "no dots".
+	names []string
+	// force injects without the "pass to containers" setting. The managed
+	// builder pulls with it, as the daemon's own pulls do.
+	force bool
 }
 
-func (p *Proxy) joinedContainerEnv(vm bool, env []string, network containerProxyNetwork) []string {
-	env, _ = p.applyContainerProxy(vm, slices.Clone(env), network, true)
+func (p *Proxy) containerEnv(vm, hostNetwork bool, env []string) ([]string, []string) {
+	return p.applyContainerProxy(vm, env, containerProxyNetwork{host: hostNetwork}, false, containerProxy{})
+}
+
+// startContainerEnv is the environment of one run: the saved one plus the
+// proxy as it is now. It uses only the Windows ports the namespace binds.
+func (p *Proxy) startContainerEnv(vm bool, env []string, network containerProxyNetwork, extra containerProxy) []string {
+	env, _ = p.applyContainerProxy(vm, slices.Clone(env), network, true, extra)
 	return env
+}
+
+// proxyKeys are the variables applyContainerProxy may add.
+var proxyKeys = []string{"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy"}
+
+// privateBypass keeps addresses a proxy on the host cannot reach, or should
+// not be asked for, out of it.
+var privateBypass = []string{
+	"localhost", "127.0.0.1", "::1", "host.docker.internal", ".local", ".fabo.local", ".fabo.localhost",
+	"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
 }
 
 // applyContainerProxy preserves explicit Docker entries. For a new
 // namespace it also returns the Windows ports the guest should bind.
-func (p *Proxy) applyContainerProxy(vm bool, env []string, network containerProxyNetwork, joined bool) ([]string, []string) {
+func (p *Proxy) applyContainerProxy(vm bool, env []string, network containerProxyNetwork, joined bool, extra containerProxy) ([]string, []string) {
 	if p == nil {
 		return env, nil
 	}
 	config, active, relay := p.effective()
-	if !config.Containers {
+	if !config.Containers && !extra.force {
 		return env, nil
 	}
 	set := func(key, value string) bool {
@@ -231,13 +253,45 @@ func (p *Proxy) applyContainerProxy(vm bool, env []string, network containerProx
 		}
 	}
 	if active.HTTP != "" || https != "" {
-		bypass := append([]string{}, active.NoProxy...)
-		bypass = append(bypass, "localhost", "127.0.0.1", ".fabo.local", ".fabo.localhost", "host.docker.internal")
+		var bypass []string
+		for _, entry := range slices.Concat(active.NoProxy, privateBypass, extra.names) {
+			if entry != "" && !slices.Contains(bypass, entry) {
+				bypass = append(bypass, entry)
+			}
+		}
 		noProxy := strings.Join(bypass, ",")
 		set("NO_PROXY", noProxy)
 		set("no_proxy", noProxy)
 	}
 	return env, options
+}
+
+// withoutProxy is env without the variables applyContainerProxy may add.
+func withoutProxy(env []string) []string {
+	return slices.DeleteFunc(slices.Clone(env), func(entry string) bool {
+		key, _, _ := strings.Cut(entry, "=")
+		return slices.Contains(proxyKeys, key)
+	})
+}
+
+// injectedProxy lists what a run added to the saved environment, without
+// the credentials of a proxy address.
+func injectedProxy(saved, runtime []string) map[string]string {
+	var injected map[string]string
+	for _, entry := range runtime {
+		key, value, _ := strings.Cut(entry, "=")
+		if !slices.Contains(proxyKeys, key) || slices.Contains(saved, entry) {
+			continue
+		}
+		if !strings.EqualFold(key, "NO_PROXY") {
+			value = redactProxy(value)
+		}
+		if injected == nil {
+			injected = make(map[string]string)
+		}
+		injected[key] = value
+	}
+	return injected
 }
 
 // windowsProxyPort matches the loopback hosts and explicit ports supported

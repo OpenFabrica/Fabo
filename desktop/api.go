@@ -137,6 +137,7 @@ type builderInfo struct {
 	DefaultCacheGB float64 `json:"default_cache_gb"`
 	CacheLimit     int64   `json:"cache_limit"`
 	IdleSecs       int     `json:"idle_secs"`
+	KeepDays       int     `json:"keep_days"`
 	Image          string  `json:"image"`
 	Container      string  `json:"container"`
 	State          string  `json:"state"`
@@ -207,6 +208,16 @@ func (v versionInfo) fabo() string {
 type diskUsage struct {
 	images, containers, volumeTotal, buildCache int64
 	volumes                                     map[string]int64
+	// diskTotal and diskFree are the VM's data disk; 0 when the engine
+	// does not report it.
+	diskTotal, diskFree int64
+}
+
+// low reports that the engine's disk is nearly full: less than a quarter
+// of it free, or 16 GiB on a disk larger than 64 GiB. One image build can
+// take several GiB of layers and cache.
+func (d *diskUsage) low() bool {
+	return d != nil && d.diskTotal > 0 && d.diskFree < min(d.diskTotal/4, 16<<30)
 }
 
 type engineEvent struct {
@@ -493,11 +504,12 @@ func (e engineClient) diskUsage(ctx context.Context) (*diskUsage, error) {
 			UsageData struct{ Size int64 }
 		}
 		BuildCache []struct{ Size int64 }
+		FaboDisk   struct{ Total, Free int64 }
 	}
 	if err := e.get(ctx, "/system/df", &raw); err != nil {
 		return nil, err
 	}
-	d := &diskUsage{images: raw.LayersSize, volumes: map[string]int64{}}
+	d := &diskUsage{images: raw.LayersSize, volumes: map[string]int64{}, diskTotal: raw.FaboDisk.Total, diskFree: raw.FaboDisk.Free}
 	for _, c := range raw.Containers {
 		d.containers += c.SizeRw
 	}

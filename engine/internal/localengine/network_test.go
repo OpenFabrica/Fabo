@@ -346,3 +346,45 @@ func TestDefaultBridgeIPv6ToggleRetainsReservation(t *testing.T) {
 		t.Fatalf("IPv6 address after re-enabling = %s, %v, want %s", live, err, addr)
 	}
 }
+
+// Fourteen automatic networks used to take every /16 of 172.18 to 172.31,
+// after which any subnet asked for in 172.16.0.0/12 was refused; and the
+// refusal was a 409, which Compose reads as "another run made it".
+func TestAutomaticSubnetsLeaveRoomAndOverlapIsForbidden(t *testing.T) {
+	e := &Engine{state: &State{dir: t.TempDir()}, containers: map[string]*container{}}
+	post := func(body string) *httptest.ResponseRecorder {
+		t.Helper()
+		w := httptest.NewRecorder()
+		e.createNetworkHTTP(w, httptest.NewRequest(http.MethodPost, "/networks/create", strings.NewReader(body)))
+		return w
+	}
+	for i := range 14 {
+		if w := post(fmt.Sprintf(`{"Name":"auto%d"}`, i)); w.Code != http.StatusCreated {
+			t.Fatalf("automatic network %d: %d %s", i, w.Code, w.Body.String())
+		}
+	}
+	if got := e.networks["auto0"].Subnet.String(); got != "172.18.0.0/20" {
+		t.Fatalf("first automatic subnet: %s", got)
+	}
+	if got := e.networks["auto13"].Subnet.String(); got != "172.18.208.0/20" {
+		t.Fatalf("fourteenth automatic subnet: %s", got)
+	}
+	if w := post(`{"Name":"pqa-test-net","IPAM":{"Config":[{"Subnet":"172.29.82.0/24"}]}}`); w.Code != http.StatusCreated {
+		t.Fatalf("free subnet refused: %d %s", w.Code, w.Body.String())
+	}
+	w := post(`{"Name":"pqasmoke_pharma-net","IPAM":{"Config":[{"Subnet":"172.18.80.0/24"}]}}`)
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), `172.18.80.0/24 overlaps network \"auto5\" (172.18.80.0/20)`) {
+		t.Fatalf("overlap: %d %s", w.Code, w.Body.String())
+	}
+	if _, made := e.networks["pqasmoke_pharma-net"]; made {
+		t.Fatal("refused network was saved")
+	}
+	if w := post(`{"Name":"again","IPAM":{"Config":[{"Subnet":"172.17.4.0/24"}]}}`); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), `network \"bridge\"`) {
+		t.Fatalf("overlap with the default bridge: %d %s", w.Code, w.Body.String())
+	}
+	// Networks saved by an earlier version keep their /16 and still count.
+	e.networks["old"] = dockerNetwork{Name: "old", Subnet: netip.MustParsePrefix("172.31.0.0/16")}
+	if w := post(`{"Name":"late","IPAM":{"Config":[{"Subnet":"172.31.9.0/24"}]}}`); w.Code != http.StatusForbidden {
+		t.Fatalf("overlap with a saved /16: %d %s", w.Code, w.Body.String())
+	}
+}

@@ -86,7 +86,7 @@ func (e *Engine) runBuilderCommand(ctx context.Context, c *container, env, argv 
 		e.execs = make(map[string]*execProcess)
 	}
 	e.execs[id] = &execProcess{
-		spec:      guestwire.ExecSpec{ID: id, ContainerID: c.id, Argv: argv, Env: mergeEnv(c.run.Env, env), Cwd: "/", Process: c.run.Process, Caps: c.run.Caps, Flags: c.run.Flags & guestwire.RunSecurityFlags},
+		spec:      guestwire.ExecSpec{ID: id, ContainerID: c.id, Argv: argv, Env: mergeEnv(c.runtimeEnv(), env), Cwd: "/", Process: c.run.Process, Caps: c.run.Caps, Flags: c.run.Flags & guestwire.RunSecurityFlags},
 		container: c, containerRun: c.attempt, internal: true,
 	}
 	e.mu.Unlock()

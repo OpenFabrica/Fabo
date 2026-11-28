@@ -232,8 +232,8 @@ func (e *Engine) createNetwork(n *dockerNetwork) error {
 	}
 	if !n.NoIPv4 {
 		if n.Subnet.IsValid() {
-			if !freeSubnet(n.Subnet, e.networks) {
-				return fmt.Errorf("%w: Pool overlaps with other one on this address space: %s", errConflict, n.Subnet)
+			if name, subnet := overlappingNetwork(n.Subnet, e.networks); name != "" {
+				return fmt.Errorf("%w: invalid pool request: Pool overlaps with other one on this address space: %s overlaps network %q (%s)", errForbidden, n.Subnet, name, subnet)
 			}
 		} else {
 			n.Subnet = availableSubnet(e.networks)
@@ -251,7 +251,7 @@ func (e *Engine) createNetwork(n *dockerNetwork) error {
 			}
 			n.IPv6.Subnet, n.IPv6.Gateway = subnet, subnet.Addr().Next()
 		} else if !e.freeIPv6Subnet(n.IPv6.Subnet) {
-			return fmt.Errorf("%w: Pool overlaps with other one on this address space: %s", errConflict, n.IPv6.Subnet)
+			return fmt.Errorf("%w: invalid pool request: Pool overlaps with other one on this address space: %s", errForbidden, n.IPv6.Subnet)
 		}
 	}
 	var raw [32]byte
@@ -333,23 +333,36 @@ func (e *Engine) saveNetworks(next map[string]dockerNetwork) error {
 	return nil
 }
 
-func freeSubnet(subnet netip.Prefix, networks map[string]dockerNetwork) bool {
+// overlappingNetwork names the network whose IPv4 subnet overlaps subnet,
+// or returns "" when the subnet is free.
+func overlappingNetwork(subnet netip.Prefix, networks map[string]dockerNetwork) (string, netip.Prefix) {
 	if defaultSubnet.Overlaps(subnet) {
-		return false
+		return "bridge", defaultSubnet
 	}
-	for _, existing := range networks {
-		if existing.Subnet.Overlaps(subnet) {
-			return false
+	for _, name := range slices.Sorted(maps.Keys(networks)) {
+		if existing := networks[name].Subnet; existing.IsValid() && existing.Overlaps(subnet) {
+			return name, existing
 		}
 	}
-	return true
+	return "", netip.Prefix{}
 }
 
+func freeSubnet(subnet netip.Prefix, networks map[string]dockerNetwork) bool {
+	name, _ := overlappingNetwork(subnet, networks)
+	return name == ""
+}
+
+// availableSubnet hands out /20 blocks of 172.18.0.0 to 172.31.255.255, then
+// /24 blocks of 10.89.0.0/16. Docker's /16 per network would take all of
+// 172.16.0.0/12 with fourteen networks and leave no room there for a subnet
+// the user asks for by address.
 func availableSubnet(networks map[string]dockerNetwork) netip.Prefix {
 	for i := 18; i <= 31; i++ {
-		p := netip.PrefixFrom(netip.AddrFrom4([4]byte{172, byte(i), 0, 0}), 16)
-		if freeSubnet(p, networks) {
-			return p
+		for j := 0; j < 256; j += 16 {
+			p := netip.PrefixFrom(netip.AddrFrom4([4]byte{172, byte(i), byte(j), 0}), 20)
+			if freeSubnet(p, networks) {
+				return p
+			}
 		}
 	}
 	for i := range 256 {

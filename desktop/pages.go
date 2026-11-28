@@ -961,6 +961,10 @@ func (s *desktop) diskBody(c *ui.Context, p palette) {
 		ui.Text(c, text).FontSize(12).TextColor(p.muted)
 		return
 	}
+	if d.low() {
+		ui.Text(c, fmt.Sprintf(tr("引擎磁盘只剩 %s。清理不用的数据，或在设置 → 资源里调大磁盘。", "%s left on the engine's disk. Clear unused data or enlarge the disk in Settings → Resources."), displaySize(d.diskFree))).
+			FontSize(12).LineHeight(1.45).TextColor(p.warn)
+	}
 	parts := []struct {
 		name string
 		size int64

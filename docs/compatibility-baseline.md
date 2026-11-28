@@ -307,3 +307,14 @@ DOCKER_CONTEXT=fabo-parity bash tests/e2e.sh
 经用户确认，macOS 虚拟磁盘默认显式使用 `Cached + Fsync`，宿主 `saveJSON` 状态文件默认使用 `syscall.Fsync`，对齐 Kiri 的 VM 磁盘策略。原子替换和错误传播保留；不新增持久化格式或配置项。Linux 同样使用 fsync。更改将在重建后的 daemon / VM 启动时生效，无数据迁移。
 
 fsync 不保证断电时驱动器内部缓存已写入永久介质，区别于 macOS 的 F_FULLFSYNC / VM Full 模式。常规重启验证不代表断电安全验证。性能分段、对照条件、原始样本和最终验收见 [性能报告](performance/2026-11-14/README.md)。
+
+### 代理注入、网段分配与构建器（2026-11-28）
+
+与上游 Kiri 的三处有意差异，行为细节见 [桌面概览](desktop-overview.md) 的对应小节：
+
+- 「传给容器」的代理变量改为每次启动时注入，不再写进容器配置；`NO_PROXY` 追加私有网段、`.local`、`::1` 和同一用户网络内全部成员的名字与别名，`docker inspect` 的 `FaboProxy` 列出注入内容。托管构建器始终跟随 daemon 的代理。
+- 未指定网段的网络从 172.18–172.31 里取 /20（上游和 Docker 取 /16）；网段重叠返回 403 并指出冲突的网络（上游返回 409，Compose 会把它当成网络已创建）。
+- 托管构建器的配置在有 Rosetta 时声明 `linux/amd64`，并让 amd64 构建步骤走 Rosetta 而不是 BuildKit 自带的 QEMU；GC 规则加上数据盘剩余 10% 的下限和可选的 `keep_days`；`/system/df` 带数据盘的 `FaboDisk`。
+- 构建器的本地镜像源对从仓库拉取的标签返回合并后的多平台索引，本地只有 arm64 的基础镜像不再被交给 amd64 构建。
+
+验证：`make check` 通过；在 `Fabo Dev.app`（`~/.fabo-dev`，独立 VM）上用 Compose 5.6.1 实测网段冲突报错、172.x 自定义网段加静态 IP、经假代理的同网容器互访（含共享网络、host 网络、重启、重启策略、commit）、`buildx ls` 列出 `linux/amd64`、本地基础镜像为 arm64 时的 amd64 构建并运行。Windows 的代理中继路径只有单元测试，Linux 宿主未实测。未重跑 `tests/e2e.sh` 全量。

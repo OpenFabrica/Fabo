@@ -287,6 +287,32 @@ in the startup handshake. The engine can then execute native ARM64 and
 translated AMD64 images in the same VM. `GET /info` reports the active
 guest capability as `FaboRosetta`.
 
+BuildKit's own platform probe fails under Rosetta, so with `FaboRosetta`
+the managed worker's configuration names `linux/arm64` and `linux/amd64`
+and `docker buildx ls` lists both. `GET /fabo/builder` reports them as
+`platforms`.
+
+BuildKit runs a platform its probe rejects with the QEMU it bundles, and
+the probe rejects Rosetta: it executes a test binary in a chroot without
+`/proc`, which Rosetta needs. So with `FaboRosetta` each builder start
+also replaces `/usr/bin/buildkit-qemu-x86_64` in the builder's writable
+layer with an empty file that cannot be executed. BuildKit then finds no
+emulator for amd64, starts the step directly, and the kernel hands it to
+Rosetta as it does for `docker run --platform linux/amd64`. A CPU-bound
+Python step measured 0.58 s with Rosetta, 4.74 s with the bundled QEMU and
+0.24 s native. Other architectures keep BuildKit's QEMU. Removing the
+builder container restores the image's file; the cache volume stays.
+
+The local image mirror answers a tag with the local image's manifest. For
+a tag pulled from a registry that has the image for other platforms it
+answers with an index instead: the local manifest for the local platform
+and the registry's entries for the rest, read through the daemon's
+registry transport (5 seconds at most, kept 10 minutes). Without it an
+amd64 build of `FROM python:3` got a local arm64 `python:3` and failed in
+its first `RUN` with "Invalid ELF image for this architecture". Images
+built locally, private registries and an unreachable registry keep the
+plain manifest.
+
 The registry resolver uses the platform supplied by Docker. An implicit
 pull prefers ARM64 and falls back to AMD64 when the registry only offers
 AMD64 and the guest can execute it. A local tag points to one config digest.
@@ -1330,6 +1356,17 @@ option enabled, set the same variable on the migration command. The
 import uses the source store path to recover the default bridge pool,
 so use the original store path when the original prefix is needed.
 
+A network created without a subnet takes the first free /20 of
+172.18.0.0 to 172.31.255.255 (224 blocks of 4094 addresses), then a /24 of
+10.89.0.0/16. Docker and Kiri hand out a /16 each there, so fourteen
+networks occupy all of 172.16.0.0/12 and no subnet asked for by address
+fits in it; networks saved with a /16 keep it. A requested subnet may lie
+anywhere outside the existing networks, with static container addresses
+inside it. One that overlaps a network is refused with 403, as in Docker,
+and the message names that network and its subnet. Compose takes a 409 on
+network creation to mean another run made the network, reports it as
+created and then fails with "network not found".
+
 Each custom bridge runs a DNS listener at its gateway. The guest
 registers IPv4 A and IPv6 AAAA records when it attaches an endpoint and
 removes them on detach, exit or failed setup. The container resolver
@@ -1673,6 +1710,13 @@ symlinks and files on other devices. Linux host volumes are measured
 through the same allocation walker. The `diskusage` package only owns
 filesystem measurement and is shared by the engine and guest.
 
+In a VM the guest also reports the size and free space of the data disk,
+returned as `FaboDisk` (`Total`, `Free`, in bytes). The desktop's
+overview warns when less than a quarter of it, or 16 GiB if that is
+smaller, is free. It reads the figure only
+with the rest of the disk measurement, which it never asks of a sleeping
+VM.
+
 The host reports one image row per image ID, with all its tags and
 digests. Shared layers count once in the overall layer total. Layers
 that have not been unpacked count at their stored blob size.
@@ -1799,8 +1843,15 @@ Buildx builders can upload their own configuration before starting.
 bytes, idle timeout and builder state. `POST /fabo/builder` accepts
 `cache_gb` (a whole number, with zero or `null` selecting the default)
 and `idle_secs` (zero disables automatic pause). Omitted fields keep their
-current value. The default cache cap is 10% of the state filesystem,
-bounded to 1–20 GiB. The `FABO_BUILD_CACHE_GB` and `FABO_BUILDER_IDLE_SECS`
+current value. `keep_days` (0 to 3650, zero turning it off) removes cache
+no build has used for that many days whatever the cache's size. The
+default cache cap is 10% of the state filesystem, bounded to 1–20 GiB.
+The worker configuration writes BuildKit's four default collection rules
+with that cap, a quarter of it reserved, and a free-space floor of 10% of
+the disk holding the cache (reported as `min_free_percent`): once the
+VM's data disk has less than that free, cache above the reserved part is
+removed although the cap is not reached. The age rule comes second when
+set. The `FABO_BUILD_CACHE_GB` and `FABO_BUILDER_IDLE_SECS`
 environment variables override the saved values. Offline Rust migration
 copies the settings from `builder.json`.
 
@@ -2022,17 +2073,38 @@ settings privately and applies them to registry pull, push and login.
 PAC presence is reported for system mode, with script evaluation still
 pending.
 
-When passing proxy settings to containers, new containers inherit upper-
-and lower-case proxy variables unless their image or create request
-already supplies the corresponding variable. This includes newly
-created managed builders. Existing containers retain their configured
-environment. On macOS, a proxy at `127.0.0.1` or `localhost` is reached
-using `host.docker.internal`.
+Passing proxy settings to containers is off unless the `containers`
+setting is saved as true. When it is on, each container start adds the
+upper- and lower-case proxy variables for that run, unless the image or
+the create request already supplies the corresponding variable. The
+values are not saved in the container: `Config.Env` and `docker commit`
+hold only what the user and the image set, and a restart picks up a
+changed proxy. `docker inspect` lists what a running container was given
+under `FaboProxy`, with credentials removed. A container created by an
+earlier version has the old values saved in its environment; they count
+as explicit and stay until it is recreated. On macOS, a proxy at
+`127.0.0.1` or `localhost` is reached using `host.docker.internal`.
+
+`NO_PROXY` holds the proxy's own bypass list, then `localhost`,
+`127.0.0.1`, `::1`, `host.docker.internal`, `.local`, `.fabo.local`,
+`.fabo.localhost`, `10.0.0.0/8`, `172.16.0.0/12` and `192.168.0.0/16`,
+then the names that resolve on the container's user networks: every
+member's name, short ID and aliases, including Compose service names.
+`NO_PROXY` has no rule for names without a dot, and its address ranges
+match only requests made by IP address, so the names are listed one by
+one. The list is taken at start and includes members that exist but do
+not run yet, which covers `docker compose up`: Compose creates a
+project's containers before starting the first. A container that joins
+the network later is not in the list of those already running.
+
+The managed builder is given the daemon's proxy at each start whether or
+not the setting is on, in place of any proxy saved in its environment, so BuildKit pulls base images and Dockerfile
+frontends the way `docker pull` does. `RUN` steps do not inherit it.
 
 ```mermaid
 flowchart LR
     Settings[Advanced tools proxy settings] --> Registry[Registry HTTP transport]
-    Settings --> Env[New container environment]
+    Settings --> Env[Container environment at start]
     Env --> Guest[Guest host address on external bridge]
     Guest --> Vsock[TCP relay over vsock]
     Vsock --> Loopback[Mac IPv4 loopback service]

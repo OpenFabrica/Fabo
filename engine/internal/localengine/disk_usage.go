@@ -27,6 +27,13 @@ type diskUsage struct {
 	Containers []map[string]any
 	Volumes    []volumeUsage
 	BuildCache []buildCacheUsage
+	// FaboDisk is the VM's data disk, which holds all of the above; absent
+	// without a VM or when the guest was not asked.
+	FaboDisk *dataDiskUsage `json:",omitempty"`
+}
+
+type dataDiskUsage struct {
+	Total, Free uint64
 }
 
 type volumeUsage struct {
@@ -73,7 +80,7 @@ func (e *Engine) measureDiskUsage(ctx context.Context) (diskUsage, error) {
 		return diskUsage{}, err
 	}
 
-	measured := map[string]map[string]uint64{"l": {}, "c": {}, "v": {}}
+	measured := map[string]map[string]uint64{"l": {}, "c": {}, "v": {}, "d": {}}
 	guestMeasured := false
 	if e.session != nil && e.session.Err() == nil {
 		lines, err := e.session.Usage(ctx)
@@ -95,6 +102,9 @@ func (e *Engine) measureDiskUsage(ctx context.Context) (diskUsage, error) {
 	result := diskUsage{
 		Images: make([]map[string]any, 0, len(images)), Containers: containers,
 		Volumes: make([]volumeUsage, 0, len(volumes)), BuildCache: e.buildCacheUsage(ctx),
+	}
+	if total := measured["d"]["total"]; total != 0 {
+		result.FaboDisk = &dataDiskUsage{Total: total, Free: measured["d"]["free"]}
 	}
 	layerBytes := measured["l"]
 	layerSize := func(layer hostagent.Layer) uint64 {

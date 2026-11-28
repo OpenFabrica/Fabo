@@ -203,8 +203,8 @@ type runAttempt struct {
 	failure          error
 }
 
-// runtimeEnv is called under the engine mutex. A joiner's injected values
-// are scoped to its live namespace and are not saved as user configuration.
+// runtimeEnv is called under the engine mutex. The proxy values injected at
+// start are scoped to that run and are not saved as user configuration.
 func (c *container) runtimeEnv() []string {
 	if c.attempt != nil && c.attempt.joinedEnv != nil {
 		return c.attempt.joinedEnv
@@ -305,6 +305,7 @@ type record struct {
 var (
 	errMissing        = errors.New("not found")
 	errConflict       = errors.New("conflict")
+	errForbidden      = errors.New("forbidden")
 	errInvalid        = errors.New("invalid request")
 	errAlreadyRunning = errors.New("container is already running")
 )
@@ -702,7 +703,10 @@ func (e *Engine) create(name string, cfg Config) (string, error) {
 		DNS: cfg.dns, Process: cfg.process, Sysctls: cfg.sysctls, Devices: cfg.devices,
 	}
 	if !join {
-		run.Env, run.Options = e.proxy.containerEnv(e.remoteGuest, cfg.network == "host", run.Env)
+		// The variables themselves are added at each start, from the proxy
+		// and the network's members as they are then. Only the Windows
+		// ports this namespace binds are fixed here.
+		_, run.Options = e.proxy.containerEnv(e.remoteGuest, cfg.network == "host", slices.Clone(run.Env))
 	}
 	if cfg.privileged {
 		run.Flags |= guestwire.RunPrivileged
@@ -1084,14 +1088,19 @@ func (e *Engine) startContainer(c *container, automatic bool) error {
 		}
 		c.attempt.ports = ports
 	}
+	injection := containerProxy{names: e.proxyBypassNames(c, target), force: e.managedBuilderName(c.name) != ""}
 	e.mu.Unlock()
 
-	if target != "" {
-		run.Env = e.proxy.joinedContainerEnv(e.remoteGuest, run.Env, proxyNetwork)
-		e.mu.Lock()
-		attempt.joinedEnv = run.Env
-		e.mu.Unlock()
+	if injection.force {
+		// A builder made by an earlier version has that day's proxy saved
+		// in its environment. Fabo owns this container: drop it, so the
+		// builder follows the proxy as it is now.
+		run.Env = withoutProxy(run.Env)
 	}
+	run.Env = e.proxy.startContainerEnv(e.remoteGuest, run.Env, proxyNetwork, injection)
+	e.mu.Lock()
+	attempt.joinedEnv = run.Env
+	e.mu.Unlock()
 	var pid uint32
 	if e.managedBuilderName(c.name) != "" {
 		err = e.writeBuilderConfig(c)

@@ -74,6 +74,36 @@ func (e *Engine) network(key string) (dockerNetwork, error) {
 	return found, nil
 }
 
+// proxyBypassNames lists the names that resolve on the user networks of c,
+// or of the container whose network it joins: every member's name, short
+// ID and aliases, whether it runs yet or not. Compose creates a project's
+// containers before it starts the first, so a service sees the others.
+// Called with e.mu held.
+func (e *Engine) proxyBypassNames(c *container, target string) []string {
+	if owner := e.containers[target]; owner != nil {
+		c = owner
+	}
+	var networks []string
+	for _, ep := range c.endpoints() {
+		if guestwire.CustomBridge(ep.Network.Bridge) {
+			networks = append(networks, ep.ID)
+		}
+	}
+	if len(networks) == 0 {
+		return nil
+	}
+	var names []string
+	for _, member := range e.containers {
+		for _, ep := range member.endpoints() {
+			if slices.Contains(networks, ep.ID) {
+				names = append(names, ep.Network.DNSNames...)
+			}
+		}
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
+}
+
 func usableAddress(subnet netip.Prefix, ip netip.Addr) bool {
 	return ip.Is4() && ip.IsGlobalUnicast() && subnet.Contains(ip) && ip != subnet.Masked().Addr() && subnet.Contains(ip.Next())
 }

@@ -565,6 +565,12 @@ func (e *Engine) inspectHTTP(w http.ResponseWriter, r *http.Request) {
 			"StartedAt": c.startedAt.UTC().Format(time.RFC3339Nano), "FinishedAt": c.finishedAt.UTC().Format(time.RFC3339Nano),
 		},
 	}
+	// Config.Env is what the user set. What Fabo's "pass to containers"
+	// proxy setting added to this run is listed apart, so it can be told
+	// from the container's own configuration.
+	if injected := injectedProxy(c.run.Env, c.runtimeEnv()); injected != nil && c.state == "running" {
+		body["FaboProxy"] = injected
+	}
 	if c.healthcheck != nil {
 		body["Config"].(map[string]any)["Healthcheck"] = c.healthcheck
 	}
@@ -641,6 +647,8 @@ func writeError(w http.ResponseWriter, err error) {
 		status = 404
 	case errors.Is(err, errConflict):
 		status = 409
+	case errors.Is(err, errForbidden):
+		status = 403
 	}
 	writeJSON(w, status, map[string]string{"message": err.Error()})
 }

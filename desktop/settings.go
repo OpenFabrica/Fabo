@@ -129,6 +129,7 @@ func (s *desktop) loadSettings() {
 			}
 			if s.builderOK = builderErr == nil; s.builderOK {
 				s.builder, s.cacheGB = builder, strconv.FormatFloat(builder.CacheGB, 'f', -1, 64)
+				s.keepDays = strconv.Itoa(builder.KeepDays)
 			}
 			if versionErr == nil {
 				s.version = version
@@ -773,7 +774,7 @@ func (s *desktop) networkPane(c *ui.Context, p palette) {
 		field("https", tr("HTTPS 代理", "HTTPS proxy"), "proxy.example.com:3128", &d.HTTPS)
 		field("bypass", tr("不走代理", "Bypass for"), "*.internal, registry.corp", &d.NoProxy)
 	}
-	pref(c, p, tr("传给容器", "Pass to containers"), tr("新容器会带上 HTTP_PROXY、HTTPS_PROXY 和 NO_PROXY。本机上的代理以 host.docker.internal 访问。", "New containers get HTTP_PROXY, HTTPS_PROXY and NO_PROXY. A proxy on this Mac is reached as host.docker.internal."), func() {
+	pref(c, p, tr("传给容器", "Pass to containers"), tr("容器每次启动时带上 HTTP_PROXY、HTTPS_PROXY 和 NO_PROXY。本机上的代理以 host.docker.internal 访问。", "Containers get HTTP_PROXY, HTTPS_PROXY and NO_PROXY each time they start. A proxy on this Mac is reached as host.docker.internal."), func() {
 		idx := 0
 		if d.Containers {
 			idx = 1
@@ -845,6 +846,14 @@ func (s *desktop) builderRows(c *ui.Context, p palette) {
 		gb, err := strconv.ParseFloat(strings.TrimSpace(s.cacheGB), 64)
 		if button(c.Key("save-cache"), p, tr("保存", "Save"), "", plainButton, err != nil || gb <= 0 || gb == b.CacheGB) {
 			s.do("builder", engineAction{http.MethodPost, "/fabo/builder", map[string]any{"cache_gb": gb, "idle_secs": b.IdleSecs}}, tr("已保存", "Saved"))
+		}
+	})
+	pref(c, p, tr("清理久未使用的缓存", "Clear unused cache after"), tr("超过这么多天没有构建用到的缓存会被清掉。0 表示只按上限清理。", "Cache no build has used for this long is cleared. 0 keeps it until the limit."), func() {
+		ui.TextInput(c.Key("keep"), &s.keepDays).Label(tr("清理久未使用的缓存", "Clear unused cache after")).Width(72).Height(28).Font(mono).FontSize(12)
+		ui.Text(c, tr("天", "days")).FontSize(12).TextColor(p.muted)
+		days, err := strconv.Atoi(strings.TrimSpace(s.keepDays))
+		if button(c.Key("save-keep"), p, tr("保存", "Save"), "", plainButton, err != nil || days < 0 || days > 3650 || days == b.KeepDays) {
+			s.do("builder", engineAction{http.MethodPost, "/fabo/builder", map[string]any{"keep_days": days}}, tr("已保存", "Saved"))
 		}
 	})
 	pref(c, p, tr("空闲后停止", "Stops when idle"), tr("没有构建时构建器自己停下，下次构建再启动。", "The builder stops by itself between builds and starts with the next one."), func() {
