@@ -186,72 +186,95 @@ func (s *desktop) containerSettingsTab(c *ui.Context, p palette, x container) {
 		return
 	}
 	busy := s.working["container-settings"]
-	ui.Scroll(c.Key("container-settings")).Fill().Grow(1).MinHeight(0).Children(func() {
-		ui.Column(c).FillWidth().Padding(12, 14).Gap(10).Children(func() {
-			if d.problem != "" {
-				remark(c, p, d.problem)
-				if button(c.Key("retry"), p, tr("重新读取", "Reload"), "", plainButton, busy) {
-					s.loadContainerSettings(x.ID)
+	card := func(key, title string, actions, body func()) {
+		ui.Column(c.Key(key)).FillWidth().Padding(12, 14).Gap(10).Radius(10).Background(p.card).Border(1, p.line).Children(func() {
+			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, title).FontSize(12.5).FontWeight(600).TextColor(p.text).SingleLine().Grow(1).MinWidth(0)
+				if actions != nil {
+					actions()
 				}
+			})
+			body()
+		})
+	}
+	smButton := func(c *ui.Context, text, icon string, kind int, disabled bool) bool {
+		b := buttonElement(c, p, text, text, icon, kind, disabled)
+		b.Height(28).PaddingX(10).Radius(7)
+		return b.Clicked()
+	}
+	ui.Scroll(c.Key("container-settings")).Fill().Grow(1).MinHeight(0).Children(func() {
+		ui.Column(c).FillWidth().Padding(14, 14).Gap(12).Children(func() {
+			if d.problem != "" {
+				ui.Column(c.Key("problem")).FillWidth().Padding(10, 12).Gap(8).Radius(8).
+					Background(p.err.Alpha(0.10)).Border(1, p.err.Alpha(0.35)).Children(func() {
+					ui.Text(c, d.problem).FontSize(12).LineHeight(1.45).TextColor(p.err)
+					if smButton(c.Key("retry"), tr("重新读取", "Reload"), "", plainButton, busy) {
+						s.loadContainerSettings(x.ID)
+					}
+				})
 			}
-			heading(c, p, tr("域名", "Domain"))
-			remark(c, p, fmt.Sprintf(tr("容器还可以用这些名字访问：<名字>.%s，多个用逗号分隔。保存立即生效。", "The container also answers at <name>.%s; separate several with commas. Changes apply immediately."), s.domainSuffix()))
-			ui.Row(c).FillWidth().Gap(8).Children(func() {
-				ui.TextInput(c.Key("domain"), &d.domain).Label(tr("域名", "Domain")).Placeholder("api.myapp").Grow(1).Width(0).Height(28).Font(mono).FontSize(12).Disabled(busy)
-				if button(c.Key("save-domain"), p, tr("保存域名", "Save domain"), "", primaryButton, busy || !s.connected || d.domain == d.savedDomain) {
+
+			card("domain-card", tr("本地域名 (dev.fabo.domain)", "Local domain (dev.fabo.domain)"), func() {
+				if smButton(c.Key("save-domain"), tr("保存域名", "Save domain"), "", primaryButton, busy || !s.connected || d.domain == d.savedDomain) {
 					s.saveContainerSettings("domain")
 				}
+			}, func() {
+				ui.TextInput(c.Key("domain"), &d.domain).Label(tr("域名", "Domain")).Placeholder("api.myapp").FillWidth().Height(30).Radius(7).Font(mono).FontSize(12).Disabled(busy)
+				remark(c, p, fmt.Sprintf(tr("容器还可以用这些名字访问：<名字>.%s，多个用逗号分隔。保存立即生效。", "The container also answers at <name>.%s; separate several with commas. Changes apply immediately."), s.domainSuffix()))
 			})
-			heading(c, p, tr("环境变量", "Environment"))
-			remark(c, p, tr("保存会重启正在运行的容器，保留文件和挂载。", "Saving restarts a running container and keeps its files and mounts."))
-			removeEnv := -1
-			for i := range d.env {
-				row := &d.env[i]
-				ui.Row(c.Key(fmt.Sprintf("env-%d", i))).FillWidth().Gap(6).Children(func() {
-					ui.TextInput(c.Key("name"), &row.name).Label(fmt.Sprintf("%s %d", tr("变量名", "Variable name"), i+1)).Placeholder("NAME").Width(180).Height(28).Disabled(busy)
-					ui.TextInput(c.Key("value"), &row.value).Label(fmt.Sprintf("%s %d", tr("变量值", "Variable value"), i+1)).Grow(1).Width(0).Height(28).Disabled(busy)
-					if iconButton(c.Key("remove"), p, "x", fmt.Sprintf("%s %d", tr("移除变量", "Remove variable"), i+1), busy).Clicked() {
-						removeEnv = i
-					}
-				})
-			}
-			if removeEnv >= 0 {
-				d.env = append(d.env[:removeEnv], d.env[removeEnv+1:]...)
-			}
-			ui.Row(c).Gap(8).Children(func() {
-				if button(c.Key("add-env"), p, tr("添加变量", "Add variable"), "plus", plainButton, busy) {
+
+			card("env-card", tr("环境变量", "Environment"), func() {
+				if smButton(c.Key("add-env"), tr("添加变量", "Add variable"), "plus", plainButton, busy) {
 					d.env = append(d.env, envEntry{})
 				}
-				if button(c.Key("save-env"), p, tr("保存环境变量", "Save environment"), "", primaryButton, busy || !s.connected) {
+				if smButton(c.Key("save-env"), tr("保存环境变量", "Save environment"), "", primaryButton, busy || !s.connected) {
 					s.pending = &confirmation{tr("保存环境变量？", "Save environment?"), tr("正在运行的容器将重启，文件和挂载会保留。", "A running container will restart. Files and mounts are retained."), tr("保存", "Save"), func() { s.saveContainerSettings("env") }}
 				}
+			}, func() {
+				remark(c, p, tr("保存会重启正在运行的容器，保留文件和挂载。", "Saving restarts a running container and keeps its files and mounts."))
+				removeEnv := -1
+				for i := range d.env {
+					row := &d.env[i]
+					ui.Row(c.Key(fmt.Sprintf("env-%d", i))).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.TextInput(c.Key("name"), &row.name).Label(fmt.Sprintf("%s %d", tr("变量名", "Variable name"), i+1)).Placeholder("NAME").Width(136).Height(30).Radius(7).Font(mono).FontSize(12).Disabled(busy)
+						ui.TextInput(c.Key("value"), &row.value).Label(fmt.Sprintf("%s %d", tr("变量值", "Variable value"), i+1)).Grow(1).Width(0).Height(30).Radius(7).Font(mono).FontSize(12).Disabled(busy)
+						if iconButton(c.Key("remove"), p, "x", fmt.Sprintf("%s %d", tr("移除变量", "Remove variable"), i+1), busy).Clicked() {
+							removeEnv = i
+						}
+					})
+				}
+				if removeEnv >= 0 {
+					d.env = append(d.env[:removeEnv], d.env[removeEnv+1:]...)
+				}
 			})
-			heading(c, p, tr("发布端口", "Published ports"))
-			remark(c, p, tr("主机端口 0 自动分配；留空地址监听所有接口。保存立即生效。", "Host port 0 allocates a free port; an empty address listens on all interfaces. Changes apply immediately."))
-			removePort := -1
-			for i := range d.ports {
-				row := &d.ports[i]
-				ui.Row(c.Key(fmt.Sprintf("port-%d", i))).FillWidth().Gap(6).Children(func() {
-					ui.TextInput(c.Key("ip"), &row.ip).Label(fmt.Sprintf("%s %d", tr("绑定地址", "Bind address"), i+1)).Placeholder("0.0.0.0").Grow(1).Width(0).Height(28).Disabled(busy)
-					ui.TextInput(c.Key("host"), &row.host).Label(fmt.Sprintf("%s %d", tr("主机端口", "Host port"), i+1)).Placeholder("8080").Width(95).Height(28).Disabled(busy)
-					ui.TextInput(c.Key("port"), &row.port).Label(fmt.Sprintf("%s %d", tr("容器端口", "Container port"), i+1)).Placeholder("80").Width(95).Height(28).Disabled(busy)
-					if v, ok := pick(c.Key("proto"), fmt.Sprintf("%s %d", tr("协议", "Protocol"), i+1), row.protocol, []string{"tcp", "udp"}); ok && !busy {
-						row.protocol = v
-					}
-					if iconButton(c.Key("remove"), p, "x", fmt.Sprintf("%s %d", tr("移除端口", "Remove port"), i+1), busy).Clicked() {
-						removePort = i
-					}
-				})
-			}
-			if removePort >= 0 {
-				d.ports = append(d.ports[:removePort], d.ports[removePort+1:]...)
-			}
-			ui.Row(c).Gap(8).Children(func() {
-				if button(c.Key("add-port"), p, tr("添加端口", "Add port"), "plus", plainButton, busy) {
+
+			card("ports-card", tr("端口映射", "Published ports"), func() {
+				if smButton(c.Key("add-port"), tr("添加端口", "Add port"), "plus", plainButton, busy) {
 					d.ports = append(d.ports, portEntry{host: "0", protocol: "tcp"})
 				}
-				if button(c.Key("save-ports"), p, tr("保存端口", "Save ports"), "", primaryButton, busy || !s.connected) {
+				if smButton(c.Key("save-ports"), tr("保存端口", "Save ports"), "", primaryButton, busy || !s.connected) {
 					s.saveContainerSettings("ports")
+				}
+			}, func() {
+				remark(c, p, tr("主机端口 0 自动分配；留空地址监听所有接口。保存立即生效。", "Host port 0 allocates a free port; an empty address listens on all interfaces. Changes apply immediately."))
+				removePort := -1
+				for i := range d.ports {
+					row := &d.ports[i]
+					ui.Row(c.Key(fmt.Sprintf("port-%d", i))).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.TextInput(c.Key("ip"), &row.ip).Label(fmt.Sprintf("%s %d", tr("绑定地址", "Bind address"), i+1)).Placeholder("0.0.0.0").Grow(1).Width(0).MinWidth(56).Height(30).Radius(7).Font(mono).FontSize(12).Disabled(busy)
+						ui.TextInput(c.Key("host"), &row.host).Label(fmt.Sprintf("%s %d", tr("主机端口", "Host port"), i+1)).Placeholder("8080").Width(72).Height(30).Radius(7).Font(mono).FontSize(12).Disabled(busy)
+						ui.Text(c, "→").Font(mono).FontSize(12).TextColor(p.muted).Shrink(0)
+						ui.TextInput(c.Key("port"), &row.port).Label(fmt.Sprintf("%s %d", tr("容器端口", "Container port"), i+1)).Placeholder("80").Width(72).Height(30).Radius(7).Font(mono).FontSize(12).Disabled(busy)
+						if v, ok := pick(c.Key("proto"), fmt.Sprintf("%s %d", tr("协议", "Protocol"), i+1), row.protocol, []string{"tcp", "udp"}); ok && !busy {
+							row.protocol = v
+						}
+						if iconButton(c.Key("remove"), p, "x", fmt.Sprintf("%s %d", tr("移除端口", "Remove port"), i+1), busy).Clicked() {
+							removePort = i
+						}
+					})
+				}
+				if removePort >= 0 {
+					d.ports = append(d.ports[:removePort], d.ports[removePort+1:]...)
 				}
 			})
 		})

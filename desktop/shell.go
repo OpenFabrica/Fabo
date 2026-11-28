@@ -13,10 +13,10 @@ import (
 )
 
 const (
-	stripHeight      = 40
-	sidebarOpenWidth = 212
-	sidebarIconWidth = 56
-	sidebarRowHeight = 30
+	stripHeight      = 42
+	sidebarOpenWidth = 220
+	sidebarIconWidth = 58
+	sidebarRowHeight = 31
 	// debugMenuWidth is the open sidebar on the debug page, a little wider
 	// for the sessions' targets.
 	debugMenuWidth = 244
@@ -32,7 +32,7 @@ const (
 	// name, the columns kept and the action buttons, with the gaps between.
 	autoFoldWidth   = 1040
 	narrowListWidth = 900 // 24 + 150 + 504 columns + 72 gaps + 148
-	tightListWidth  = 560 // 24 + 150 + 150 + 52 + 24 gaps + 148
+	tightListWidth  = 470 // 24 + 150 + 150 + 122 actions + 24 gaps
 )
 
 // rowHeight is the height of a table row at the chosen density. Container
@@ -108,16 +108,19 @@ func (s *desktop) view(c *ui.Context) {
 	// detail panel registers it while it builds; the panel is placed to the
 	// right of the page once the page is done.
 	s.detailPanel = nil
+	s.dockLead = nil
 	ui.Column(c).Fill().Background(p.bg).Children(func() {
 		s.strip(c, p)
 		ui.Row(c.Key("body")).FillWidth().Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 			s.sidebar(c, p)
-			ui.Column(c.Key("card")).Grow(1).Width(0).MinWidth(0).Margin(0, 8, 8, 0).Radius(14).
+			ui.Column(c.Key("card")).Grow(1).Width(0).MinWidth(0).Margin(0, 8, 8, 0).Radius(12).
 				Background(p.panel).Border(1, p.line).Shadow(0, 1, 3, 0, ui.RGBA(16, 24, 40, 0.04)).Clip().Children(func() {
-				s.pageHead(c, p)
 				ui.Row(c.Key("page-" + s.page)).FillWidth().Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 					main := ui.Column(c.Key("main")).Grow(1).Width(0).MinWidth(0)
-					main.Children(func() { s.pageBody(c, p) })
+					main.Children(func() {
+						s.pageHead(c, p)
+						s.pageBody(c, p)
+					})
 					if panel := s.detailPanel; panel != nil {
 						// A maximized panel takes the whole card; the list
 						// keeps its state while it is hidden.
@@ -130,10 +133,12 @@ func (s *desktop) view(c *ui.Context) {
 					s.importStrip(c, p)
 				}
 				s.switchCardView(c, p)
+				s.bottomDrawer(c, p)
 			})
 		})
 		s.statusBar(c, p)
 	})
+	s.commandPalette(c, p)
 	s.confirm(c, p)
 	s.dialog(c, p)
 	s.buildAsk(c, p)
@@ -148,12 +153,22 @@ func (s *desktop) view(c *ui.Context) {
 	s.syncLogStreams()
 }
 
-// keys handles the window's shortcuts: ⌘K to search, ⌘B to fold the sidebar,
-// and the arrows and Escape for the selection of the list on screen.
+// keys handles the window's shortcuts: ⌘K to search (or open the command
+// palette on pages without a list), ⌘P for the command palette, ⌃` for the
+// bottom terminal drawer, ⌘B to fold the sidebar, and arrows/Escape for list
+// selection.
 func (s *desktop) keys(c *ui.Context) {
-	c.OnWindowShortcut(ui.Cmd, ui.KeyK, func() { s.searchBox.Focus() })
+	c.OnWindowShortcut(ui.Cmd, ui.KeyK, func() {
+		if searchable(s.page) {
+			s.searchBox.Focus()
+		} else {
+			s.openPalette()
+		}
+	})
+	c.OnWindowShortcut(ui.Cmd, ui.KeyP, s.openPalette)
+	c.OnWindowShortcut(ui.Ctrl, ui.KeyBackquote, s.toggleDrawer)
 	c.OnWindowShortcut(ui.Cmd, ui.KeyB, s.toggleSidebar)
-	if s.pending != nil || s.form.kind != "" || c.FocusTakesText() || s.page == terminalPage || (s.page == containersPage && s.tab[containersPage] == 2 && s.selected[containersPage] != "") {
+	if s.paletteOpen || s.pending != nil || s.form.kind != "" || c.FocusTakesText() || s.page == terminalPage || (s.page == containersPage && s.tab[containersPage] == 2 && s.selected[containersPage] != "") {
 		return
 	}
 	if c.Shortcut(0, ui.KeyEscape) {
@@ -205,12 +220,12 @@ func searchable(page string) bool {
 	return page == containersPage || page == imagesPage || page == volumesPage || page == networksPage || page == buildsPage || page == kubernetesPage || page == machinesPage || page == usbPage || page == debugPage
 }
 
-// strip is the window's title bar, on the shell's grey: the traffic lights,
-// the sidebar switch and the engine's state while the sidebar
-// is folded. It carries no border; the page card below separates itself.
+// strip is the window's title bar, on the shell's ground: traffic lights,
+// sidebar toggle, Fabo mark + version badge, centered search/command bar,
+// bottom terminal toggle, quick theme switch, Terminal and Settings.
 func (s *desktop) strip(c *ui.Context, p palette) {
 	left := max(14, c.TitleBar().Left+6)
-	ui.Row(c.Key("strip")).FillWidth().Height(stripHeight).Shrink(0).Padding(0, 14, 0, left).Gap(10).AlignItems(ui.Center).
+	ui.Row(c.Key("strip")).FillWidth().Height(stripHeight).Shrink(0).Padding(0, 12, 0, left).Gap(8).AlignItems(ui.Center).
 		DragWindow().Children(func() {
 		toggle := tr("收起侧栏", "Hide sidebar")
 		if s.navFolded() {
@@ -219,12 +234,38 @@ func (s *desktop) strip(c *ui.Context, p palette) {
 		if iconButton(c.Key("sidebar-toggle"), p, "sidebar", toggle, false).Clicked() {
 			s.toggleSidebar()
 		}
-		ui.Box(c).Grow(1)
+		ui.Row(c.Key("strip-brand")).Shrink(0).Gap(7).PaddingX(4).AlignItems(ui.Center).Children(func() {
+			ui.Image(c, markIcon).Size(18, 18).Shrink(0)
+			ui.Text(c, s.appName()).FontSize(13).FontWeight(700).LetterSpacing(-0.2).TextColor(p.text).SingleLine()
+			if ver := s.shortRelease(); ver != "" {
+				badgePill(c, ver, p.accent, p.accent.Alpha(0.14))
+			}
+		})
 		if s.navFolded() {
 			s.engineLine(c, p)
 		}
+		ui.Box(c).Grow(1).MinWidth(8)
 		if searchable(s.page) {
 			s.searchField(c, p)
+		} else {
+			s.paletteBar(c, p)
+		}
+		ui.Box(c).Grow(1).MinWidth(8)
+		drawerBtn := iconButton(c.Key("strip-drawer"), p, "panel-bottom", tr("底部终端", "Bottom terminal"), false)
+		if s.drawerOpen {
+			drawerBtn.Background(p.accent.Alpha(0.14))
+		}
+		if drawerBtn.Clicked() {
+			s.toggleDrawer()
+		}
+		themeIcon := "sun"
+		themeTip := tr("浅色", "Light")
+		if !s.dark {
+			themeIcon = "moon"
+			themeTip = tr("深色", "Dark")
+		}
+		if iconButton(c.Key("strip-theme"), p, themeIcon, themeTip, false).Clicked() {
+			s.toggleAppearance()
 		}
 		for _, n := range []navItem{{terminalPage, "terminal", "终端", "Terminal", false}, {settingsPage, "settings", "设置", "Settings", false}} {
 			b := iconButton(c.Key("strip-"+n.page), p, n.icon, tr(n.zh, n.en), false)
@@ -236,6 +277,43 @@ func (s *desktop) strip(c *ui.Context, p palette) {
 			}
 		}
 	})
+}
+
+// shortRelease formats a concise major.minor badge for the title strip.
+func (s *desktop) shortRelease() string {
+	v := s.info.faboVersion()
+	if v == "" || v == "0.0.0" {
+		v = strings.TrimSuffix(release, "-dev")
+	}
+	if v == "" || v == "0.0.0" {
+		return ""
+	}
+	if parts := strings.Split(v, "."); len(parts) >= 2 {
+		return "v" + parts[0] + "." + parts[1]
+	}
+	return "v" + v
+}
+
+// paletteBar is the centered search/command trigger shown in the title strip
+// on pages without an inline table search field.
+func (s *desktop) paletteBar(c *ui.Context, p palette) {
+	b := clickable(c.Key("palette-bar")).Label(tr("命令面板", "Command palette")).
+		Width(340).Shrink(1).MinWidth(160).Height(28).Padding(0, 7, 0, 10).Gap(8).
+		Radius(7).Background(p.panel).Border(1, p.line).AlignItems(ui.Center).Justify(ui.Start)
+	if b.Hovered() {
+		b.Border(1, p.lineStrong)
+	}
+	b.Children(func() {
+		ui.Icon(c, icons["search"]).Size(13, 13).Shrink(0).TextColor(p.muted)
+		ui.Text(c, tr("搜索页面、容器、镜像或命令…", "Search pages, containers, images or commands…")).
+			FontSize(12).TextColor(p.muted).SingleLine().Grow(1).MinWidth(0)
+		ui.Box(c).Height(18).PaddingX(5).Radius(4).Background(p.soft).Border(1, p.line).Center().Shrink(0).Children(func() {
+			ui.Text(c, "⌘K").Font(mono).FontSize(10.5).FontWeight(500).TextColor(p.muted)
+		})
+	})
+	if b.Clicked() {
+		s.openPalette()
+	}
 }
 
 // hintTitle is a page title inside the search hint: lowercased, unless it
@@ -251,16 +329,16 @@ func hintTitle(title string) string {
 // shows ⌘K, the shortcut that focuses it, until something is typed and the
 // field's own clear button takes that place.
 func (s *desktop) searchField(c *ui.Context, p palette) {
-	ui.Box(c.Key("search-box")).Width(340).Shrink(1).MinWidth(160).Height(30).Children(func() {
+	ui.Box(c.Key("search-box")).Width(340).Shrink(1).MinWidth(160).Height(28).Children(func() {
 		hint := tr("搜索", "Search ") + hintTitle(pageTitle(s.page)) + "…"
 		field := ui.SearchField(c.Key("search-"+s.page), &s.search).Placeholder(hint).Label(tr("搜索", "Search")).
-			Fill().Radius(8).Background(p.panel).Border(1, p.line).Bind(&s.searchBox)
+			Fill().Radius(7).Background(p.panel).Border(1, p.line).Bind(&s.searchBox)
 		if field.Changed() {
 			s.list(s.page).ScrollTo(0, ui.Start)
 		}
 		if s.search == "" {
-			ui.Box(c.Key("search-keys")).Absolute().Right(6).Top(5).Height(20).PaddingX(6).Radius(5).Background(p.soft).Center().Children(func() {
-				ui.Text(c, "⌘K").FontSize(11).FontWeight(500).TextColor(p.muted)
+			ui.Box(c.Key("search-keys")).Absolute().Right(6).Top(5).Height(18).PaddingX(5).Radius(4).Background(p.soft).Border(1, p.line).Center().Children(func() {
+				ui.Text(c, "⌘K").Font(mono).FontSize(10.5).FontWeight(500).TextColor(p.muted)
 			})
 		}
 	})
@@ -269,6 +347,16 @@ func (s *desktop) searchField(c *ui.Context, p palette) {
 // pageSummary is the short fact beside a page's title.
 func (s *desktop) pageSummary() string {
 	switch s.page {
+	case overviewPage:
+		_, stateText := s.engineWords()
+		out := s.vmName() + " · " + stateText
+		if s.engineState() == "running" {
+			out += fmt.Sprintf(tr(" · %d 核", " · %d CPU"), s.cores())
+			if _, total := s.memoryUse(); total > 0 {
+				out += " · " + displaySize(total)
+			}
+		}
+		return out
 	case containersPage:
 		running := 0
 		for _, x := range s.containers {
@@ -343,9 +431,20 @@ func (s *desktop) pageHead(c *ui.Context, p palette) {
 			}
 			return
 		}
-		ui.Text(c, pageTitle(s.page)).FontSize(21).FontWeight(600).LetterSpacing(-0.3).TextColor(p.text).Shrink(0)
-		if sum := s.pageSummary(); sum != "" && s.engineState() == "running" {
-			ui.Text(c, sum).FontSize(13).FontFeatures("tnum").TextColor(p.muted).SingleLine().MinWidth(0)
+		ui.Text(c, pageTitle(s.page)).FontSize(19).FontWeight(700).LetterSpacing(-0.3).TextColor(p.text).Shrink(0)
+		if sum := s.pageSummary(); sum != "" && (s.page == overviewPage || s.engineState() == "running") {
+			ui.Text(c, sum).Font(mono).FontSize(12).FontFeatures("tnum").TextColor(p.muted).SingleLine().MinWidth(0)
+		}
+		if s.page == overviewPage && s.engineState() == "running" {
+			ui.Box(c).Grow(1)
+			if button(c.Key("overview-cleanup"), p, tr("清理", "Clean up"), "trash", plainButton, false) {
+				s.confirmCleanup()
+			}
+			if button(c.Key("overview-containers"), p, tr("管理容器", "Manage containers"), "box", primaryButton, false) {
+				s.navigate(containersPage)
+			}
+		} else if s.page == containersPage && s.engineState() == "running" {
+			s.containersHeadActions(c, p)
 		}
 	})
 }
@@ -413,28 +512,111 @@ func (s *desktop) engineLine(c *ui.Context, p palette) {
 	})
 }
 
-// sidebar is the navigation, drawn straight on the shell. Open, it names
-// each page with its count and carries the engine card; folded, it shows
-// icons only. Pages that are not built yet stay out of it.
+// navGroup orders sidebar items into four workflow sections.
+type navGroup struct {
+	id, zh, en string
+	pages      []string
+}
+
+var navGroups = []navGroup{
+	{"workspace", "工作台", "Workspace", []string{overviewPage, containersPage}},
+	{"artifacts", "制品与存储", "Artifacts", []string{imagesPage, buildsPage, volumesPage, networksPage}},
+	{"connect", "连接与调试", "Connect & Debug", []string{sharePage, debugPage}},
+	{"environments", "环境与集群", "Environments", []string{machinesPage, usbPage, kubernetesPage}},
+}
+
+// navByPage finds the navItem for a page ID.
+func navByPage(page string) (navItem, bool) {
+	for _, n := range navItems {
+		if n.page == page {
+			return n, true
+		}
+	}
+	return navItem{}, false
+}
+
+// sidebar is the grouped workflow navigation, drawn straight on the shell.
+// Open, it groups pages with live badges and carries the engine card; folded,
+// it collapses to an icon rail with subtle group dividers.
 func (s *desktop) sidebar(c *ui.Context, p palette) {
 	open := !s.navFolded()
 	width := float32(sidebarIconWidth)
 	if open {
 		width = sidebarOpenWidth
 	}
-	counts := map[string]int{containersPage: len(s.containers), imagesPage: len(s.images), volumesPage: len(s.volumes), networksPage: len(s.networks), machinesPage: len(s.machines)}
+	running := 0
+	for _, x := range s.containers {
+		if x.State == "running" {
+			running++
+		}
+	}
+	badges := map[string]struct {
+		text  string
+		vivid bool
+	}{}
+	if len(s.containers) > 0 {
+		badges[containersPage] = struct {
+			text  string
+			vivid bool
+		}{fmt.Sprintf("%d/%d", running, len(s.containers)), running > 0}
+	}
+	if len(s.images) > 0 {
+		badges[imagesPage] = struct {
+			text  string
+			vivid bool
+		}{strconv.Itoa(len(s.images)), false}
+	}
+	if len(s.volumes) > 0 {
+		badges[volumesPage] = struct {
+			text  string
+			vivid bool
+		}{strconv.Itoa(len(s.volumes)), false}
+	}
+	if len(s.networks) > 0 {
+		badges[networksPage] = struct {
+			text  string
+			vivid bool
+		}{strconv.Itoa(len(s.networks)), false}
+	}
+	if len(s.machines) > 0 {
+		badges[machinesPage] = struct {
+			text  string
+			vivid bool
+		}{strconv.Itoa(len(s.machines)), false}
+	}
+	if s.bl.read && len(s.bl.items) > 0 {
+		badges[buildsPage] = struct {
+			text  string
+			vivid bool
+		}{strconv.Itoa(len(s.bl.items)), false}
+	}
 	if n := s.debugLive(); n > 0 {
-		counts[debugPage] = n
+		badges[debugPage] = struct {
+			text  string
+			vivid bool
+		}{strconv.Itoa(n), true}
 	}
-	if s.bl.read {
-		counts[buildsPage] = len(s.bl.items)
+	liveShares := 0
+	if s.shares.ok && s.shares.info.Account.SignedIn {
+		for _, l := range s.shares.info.Shares {
+			if l.State == "live" {
+				liveShares++
+			}
+		}
 	}
+	if liveShares > 0 {
+		badges[sharePage] = struct {
+			text  string
+			vivid bool
+		}{strconv.Itoa(liveShares), true}
+	}
+
 	if s.page == debugPage && open {
 		width = debugMenuWidth
 	}
-	side := ui.Column(c.Key("sidebar")).Width(width).Shrink(0).Padding(6, 12, 12).Gap(2).Justify(ui.Start)
+	side := ui.Column(c.Key("sidebar")).Width(width).Shrink(0).Padding(4, 10, 10).Gap(2).Justify(ui.Start)
 	if !open {
-		side.Padding(6, 10, 12).AlignItems(ui.Center)
+		side.Padding(4, 8, 10).AlignItems(ui.Center)
 	}
 	side.Children(func() {
 		// The debug page takes the sidebar over with its own menu: a way
@@ -449,18 +631,36 @@ func (s *desktop) sidebar(c *ui.Context, p palette) {
 				nav.AlignItems(ui.Center)
 			}
 			nav.Children(func() {
-				for _, n := range navItems {
-					// Terminal and Settings live in the title strip.
-					if s.navSoon(n) || n.page == terminalPage || n.page == settingsPage {
+				for gi, g := range navGroups {
+					var items []navItem
+					for _, pid := range g.pages {
+						if n, ok := navByPage(pid); ok && !s.navSoon(n) {
+							items = append(items, n)
+						}
+					}
+					if len(items) == 0 {
 						continue
 					}
-					if n.page == kubernetesPage {
-						s.kubernetesGroup(c, p, open)
-						continue
+					if open {
+						top := float32(10)
+						if gi == 0 {
+							top = 2
+						}
+						ui.Row(c.Key("nav-grp-"+g.id)).FillWidth().Padding(top, 10, 3, 10).Children(func() {
+							ui.Text(c, tr(g.zh, g.en)).FontSize(11).FontWeight(600).TextColor(p.muted).SingleLine()
+						})
+					} else if gi > 0 {
+						ui.Box(c).Width(24).Height(1).Shrink(0).Margin(4, 0).Background(p.line)
 					}
-					count, counted := counts[n.page]
-					if s.navButton(c.Key("nav-"+n.page), p, n, open, s.page == n.page, count, counted) {
-						s.navigate(n.page)
+					for _, n := range items {
+						if n.page == kubernetesPage {
+							s.kubernetesGroup(c, p, open)
+							continue
+						}
+						b := badges[n.page]
+						if s.navButton(c.Key("nav-"+n.page), p, n, open, s.page == n.page, b.text, b.vivid) {
+							s.navigate(n.page)
+						}
 					}
 				}
 			})
@@ -522,7 +722,7 @@ func (s *desktop) kubernetesGroup(c *ui.Context, p palette, open bool) {
 	items.Children(func() {
 		for i, kind := range []struct{ icon, name string }{{"hexagon", "Pods"}, {"plug", "Services"}} {
 			n := navItem{page: kubernetesPage, icon: kind.icon, zh: kind.name, en: kind.name}
-			if s.navButton(c.Key("nav-k8s-"+kind.name), p, n, open, s.page == kubernetesPage && s.kube.tab == i, 0, false) {
+			if s.navButton(c.Key("nav-k8s-"+kind.name), p, n, open, s.page == kubernetesPage && s.kube.tab == i, "", false) {
 				s.navigate(kubernetesPage)
 				s.kube.tab = i
 			}
@@ -531,36 +731,40 @@ func (s *desktop) kubernetesGroup(c *ui.Context, p palette, open bool) {
 }
 
 // navButton is one sidebar entry; on marks the one showing. The current
-// entry is a small white card lifted off the shell, its icon in the accent.
-func (s *desktop) navButton(c *ui.Context, p palette, n navItem, open, on bool, count int, counted bool) bool {
+// entry is a crisp lifted card off the shell, its icon in the accent.
+func (s *desktop) navButton(c *ui.Context, p palette, n navItem, open, on bool, badge string, vivid bool) bool {
 	name := tr(n.zh, n.en)
-	b := clickable(c).Label(name).Height(sidebarRowHeight).Radius(9).Shrink(0).AlignItems(ui.Center)
+	b := clickable(c).Label(name).Height(sidebarRowHeight).Radius(7).Shrink(0).AlignItems(ui.Center)
 	if open {
-		b.FillWidth().PaddingX(10).Gap(10).Justify(ui.Start)
+		b.FillWidth().PaddingX(10).Gap(9).Justify(ui.Start)
 	} else {
 		b.Width(36).Justify(ui.Center).Tooltip(name)
 	}
-	ink, text := p.sub, p.sub
+	ink, text := p.muted, p.sub
 	switch {
 	case on:
-		b.Background(p.panel).Border(1, p.line).Shadow(0, 1, 2, 0, ui.RGBA(16, 24, 40, 0.05))
+		b.Background(p.card).Border(1, p.line).Shadow(0, 1, 2, 0, ui.RGBA(16, 24, 40, 0.06))
 		ink, text = p.accent, p.text
 	case b.Hovered():
 		b.Background(p.raised)
 		ink, text = p.text, p.text
 	}
 	b.Children(func() {
-		ui.Icon(c, icons[n.icon]).Size(18, 18).Shrink(0).TextColor(ink)
+		ui.Icon(c, icons[n.icon]).Size(16, 16).Shrink(0).TextColor(ink)
 		if !open {
 			return
 		}
 		weight := 400
 		if on {
-			weight = 500
+			weight = 600
 		}
 		ui.Text(c, name).FontSize(13).FontWeight(weight).TextColor(text).SingleLine().Grow(1).MinWidth(0)
-		if counted {
-			ui.Textf(c, "%d", count).FontSize(12).FontFeatures("tnum").TextColor(p.muted)
+		if badge != "" {
+			if vivid {
+				badgePill(c, badge, p.ok, p.ok.Alpha(0.14))
+			} else {
+				ui.Text(c, badge).Font(mono).FontSize(11).FontFeatures("tnum").TextColor(p.muted).Shrink(0)
+			}
 		}
 	})
 	return b.Clicked()
@@ -577,8 +781,8 @@ func (s *desktop) engineCard(c *ui.Context, p palette) {
 	if v := s.info.faboVersion(); v != "" && v != "0.0.0" {
 		version = "v" + v
 	}
-	ui.Column(c.Key("engine-card")).FillWidth().Shrink(0).Margin(0, 0, 8).Padding(6, 12, 10).Gap(8).
-		Radius(12).Background(p.panel).Border(1, p.line).Children(func() {
+	ui.Column(c.Key("engine-card")).FillWidth().Shrink(0).Margin(6, 0, 2).Padding(6, 10, 8).Gap(8).
+		Radius(10).Background(p.card).Border(1, p.line).Children(func() {
 		name := s.vmName()
 		head := clickable(c.Key("engine-head")).Label(name).
 			FillWidth().Height(36).Radius(8).Gap(6).AlignItems(ui.Center).Justify(ui.Start)
@@ -827,20 +1031,26 @@ func narrowColumns(cols []column, narrow bool, optional ...int) []column {
 // for their buttons, so that titles and cells line up; lead, when set, is
 // what stands before the first column, as the rows' checkboxes do.
 func tableHeader(c *ui.Context, p palette, cols []column, actions float32, lead func()) {
-	ui.Row(c.Key("head")).FillWidth().Height(38).Shrink(0).Padding(0, 14, 0, pageInset).Gap(12).AlignItems(ui.Center).
-		Background(p.panel).BorderWidth(1, 0, 1, 0).BorderColor(p.line).Children(func() {
+	ui.Row(c.Key("head")).FillWidth().Height(32).Shrink(0).Padding(0, 14, 0, pageInset).Gap(12).AlignItems(ui.Center).
+		Background(p.subPanel).BorderWidth(1, 0, 1, 0).BorderColor(p.line).Clip().Children(func() {
 		if lead != nil {
 			lead()
 		}
-		for _, col := range cols {
-			cell(c, col.width, col.grow).Children(func() {
-				t := ui.Text(c, col.title).FontSize(12).TextColor(p.muted).SingleLine()
-				if col.right {
-					t.FillWidth().TextAlign(ui.End)
-				}
+		ui.Row(c.Key("head-cols")).Grow(1).Width(0).MinWidth(0).FillHeight().Gap(12).AlignItems(ui.Center).Clip().Children(func() {
+			for _, col := range cols {
+				cell(c, col.width, col.grow).Children(func() {
+					t := ui.Text(c, col.title).FontSize(11).FontWeight(600).TextColor(p.muted).SingleLine()
+					if col.right {
+						t.FillWidth().TextAlign(ui.End)
+					}
+				})
+			}
+		})
+		if actions > 0 {
+			cell(c, actions, 0).Children(func() {
+				ui.Text(c, tr("操作", "Actions")).FontSize(11).FontWeight(600).TextColor(p.muted).FillWidth().TextAlign(ui.End).SingleLine()
 			})
 		}
-		ui.Box(c).Width(actions).Shrink(0)
 	})
 }
 
@@ -870,7 +1080,7 @@ func (s *desktop) tableRow(c *ui.Context, p palette, id, name string, actionsWid
 			inset = 12
 		}
 		b := clickable(c.Key("open")).Label(tr("查看 ", "Details for ")+name).Grow(1).Width(0).MinWidth(0).FillHeight().
-			Padding(0, 0, 0, inset).Gap(12).AlignItems(ui.Center).Justify(ui.Start)
+			Padding(0, 0, 0, inset).Gap(12).AlignItems(ui.Center).Justify(ui.Start).Clip()
 		b.Children(cells)
 		if b.Clicked() {
 			s.selectRow(id)
@@ -897,7 +1107,7 @@ func (s *desktop) dockPanel(c *ui.Context, p palette, title string, sub func(), 
 		tabKey += "/project"
 	}
 	tab := min(max(0, s.tab[tabKey]), len(tabs)-1)
-	panel := ui.Row(c.Key("dock")).FillHeight().Shrink(0).AlignItems(ui.Stretch).Background(p.panel)
+	panel := ui.Row(c.Key("dock")).FillHeight().Shrink(0).AlignItems(ui.Stretch).Background(p.subPanel)
 	if s.dockMax {
 		panel.Grow(1).Width(0).MinWidth(0)
 	} else {
@@ -920,38 +1130,45 @@ func (s *desktop) dockPanel(c *ui.Context, p palette, title string, sub func(), 
 			}
 		}
 		ui.Column(c.Key("dock-col")).Grow(1).Width(0).MinWidth(0).Children(func() {
-			ui.Column(c.Key("dock-head")).FillWidth().Shrink(0).Padding(16, 12, 0, 16).Gap(10).Children(func() {
-				ui.Row(c.Key("dock-bar")).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, title).FontSize(15.5).FontWeight(600).LetterSpacing(-0.1).TextColor(p.text).SingleLine().Shrink(1).MinWidth(0)
-					if sub != nil {
-						sub()
-					}
-					ui.Box(c).Grow(1)
-					if s.dockMax {
-						if iconButton(c.Key("dock-restore"), p, "collapse", tr("还原", "Restore"), false).Clicked() {
-							s.dockMax = false
+			ui.Column(c.Key("dock-head")).FillWidth().Shrink(0).Background(p.panel).Children(func() {
+				ui.Column(c.Key("dock-top")).FillWidth().Padding(14, 12, 10, 16).Gap(5).BorderWidth(0, 0, 1, 0).BorderColor(p.line).Children(func() {
+					ui.Row(c.Key("dock-bar")).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+						if s.dockLead != nil {
+							s.dockLead()
 						}
-					} else if iconButton(c.Key("dock-max"), p, "expand", tr("最大化", "Maximize"), false).Clicked() {
-						s.dockMax = true
-					}
-					if iconButton(c.Key("dock-close"), p, "x", tr("关闭", "Close"), false).Clicked() {
-						s.selectRow("")
+						ui.Text(c, title).FontSize(14.5).FontWeight(700).LetterSpacing(-0.2).TextColor(p.text).SingleLine().Shrink(1).MinWidth(0)
+						ui.Box(c).Grow(1)
+						if s.dockMax {
+							if iconButton(c.Key("dock-restore"), p, "collapse", tr("还原", "Restore"), false).Clicked() {
+								s.dockMax = false
+							}
+						} else if iconButton(c.Key("dock-max"), p, "expand", tr("最大化", "Maximize"), false).Clicked() {
+							s.dockMax = true
+						}
+						if iconButton(c.Key("dock-close"), p, "x", tr("关闭", "Close"), false).Clicked() {
+							s.selectRow("")
+						}
+					})
+					if sub != nil {
+						ui.Row(c.Key("dock-sub")).FillWidth().Gap(8).AlignItems(ui.Center).Children(sub)
 					}
 				})
 				if actions != nil {
-					ui.Row(c.Key("dock-actions")).FillWidth().Gap(4).AlignItems(ui.Center).Children(actions)
+					ui.Row(c.Key("dock-actions")).FillWidth().Gap(4).Padding(5, 12, 5, 14).AlignItems(ui.Center).
+						BorderWidth(0, 0, 1, 0).BorderColor(p.line).Children(actions)
 				}
-				ui.Row(c.Key("tabs")).FillWidth().Height(36).Gap(16).BorderWidth(0, 0, 1, 0).BorderColor(p.line).Children(func() {
+				ui.Row(c.Key("tabs")).FillWidth().Height(36).Padding(0, 12, 0, 16).Gap(16).BorderWidth(0, 0, 1, 0).BorderColor(p.line).Children(func() {
 					for i, name := range tabs {
 						b := clickable(c.Key(i)).Label(name).FillHeight().PaddingX(2).Center()
 						ink := p.muted
+						weight := 500
 						if i == tab {
-							ink = p.text
+							ink, weight = p.accent, 600
 							b.BorderWidth(0, 0, 2, 0).BorderColor(p.accent)
 						} else if b.Hovered() {
 							ink = p.text
 						}
-						b.Children(func() { ui.Text(c, name).FontSize(12.5).FontWeight(500).TextColor(ink).SingleLine() })
+						b.Children(func() { ui.Text(c, name).FontSize(12).FontWeight(weight).TextColor(ink).SingleLine() })
 						if b.Clicked() {
 							s.tab[tabKey] = i
 							s.refreshing = false
@@ -965,30 +1182,33 @@ func (s *desktop) dockPanel(c *ui.Context, p palette, title string, sub func(), 
 	})
 }
 
-// keyValues is the body of an info tab.
+// keyValues is the body of an info tab, framed in a crisp card container.
 func keyValues(c *ui.Context, p palette, fields []field) {
 	ui.Scroll(c.Key("kv")).Fill().Grow(1).MinHeight(0).Children(func() {
-		ui.Column(c).FillWidth().Padding(14, 16).Gap(10).Children(func() {
-			for i, f := range fields {
-				ui.Row(c.Key(i)).FillWidth().Gap(12).AlignItems(ui.Start).Children(func() {
-					ui.Text(c, f.label).Width(96).Shrink(0).FontSize(12).TextColor(p.muted)
-					// A web address opens in the browser.
-					if strings.HasPrefix(f.value, "http://") || strings.HasPrefix(f.value, "https://") {
-						link := clickable(c.Key("open")).Label(fmt.Sprintf(tr("打开 %s", "Open %s"), f.value)).Tooltip(f.value).MinWidth(0).Shrink(1)
-						link.Children(func() {
-							text := ui.Text(c, f.value).Font(mono).FontSize(11.5).TextColor(p.link)
-							if link.Hovered() {
-								text.Underline()
+		ui.Column(c).FillWidth().Padding(14, 16).Children(func() {
+			ui.Column(c.Key("kv-card")).FillWidth().Padding(12, 14).Gap(9).Radius(8).
+				Background(p.card).Border(1, p.line).Children(func() {
+				for i, f := range fields {
+					ui.Row(c.Key(i)).FillWidth().Gap(12).AlignItems(ui.Start).Children(func() {
+						ui.Text(c, f.label).Width(92).Shrink(0).FontSize(12).TextColor(p.muted)
+						// A web address opens in the browser.
+						if strings.HasPrefix(f.value, "http://") || strings.HasPrefix(f.value, "https://") {
+							link := clickable(c.Key("open")).Label(fmt.Sprintf(tr("打开 %s", "Open %s"), f.value)).Tooltip(f.value).MinWidth(0).Shrink(1)
+							link.Children(func() {
+								text := ui.Text(c, f.value).Font(mono).FontSize(11.5).TextColor(p.link)
+								if link.Hovered() {
+									text.Underline()
+								}
+							})
+							if link.Clicked() {
+								c.OpenURL(f.value)
 							}
-						})
-						if link.Clicked() {
-							c.OpenURL(f.value)
+							return
 						}
-						return
-					}
-					ui.Text(c, f.value).Width(0).Grow(1).MinWidth(0).Font(mono).FontSize(11.5).TextColor(p.text).Selectable()
-				})
-			}
+						ui.Text(c, f.value).Width(0).Grow(1).MinWidth(0).Font(mono).FontSize(11.5).TextColor(p.text).Selectable()
+					})
+				}
+			})
 		})
 	})
 }

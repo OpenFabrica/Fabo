@@ -25,13 +25,25 @@ const (
 
 // layoutColumns returns cols with the widths the user dragged them to, so
 // that the header and the rows of page share them. A column with a stored
-// width no longer shares spare room.
+// width no longer shares spare room on a wide table; on a narrow table (such
+// as beside a detail panel or in a small window), originally flexible columns
+// stay flexible so fixed columns never push cells into the row's actions.
 func (s *desktop) layoutColumns(page string, cols []column) []column {
 	out := slices.Clone(cols)
+	narrow := s.narrow()
 	for i, w := range s.prefs.Tables[page].Widths {
-		if i >= 0 && i < len(out) {
-			out[i].width, out[i].grow = w, 0
+		if i < 0 || i >= len(out) {
+			continue
 		}
+		if narrow {
+			if cols[i].grow > 0 {
+				continue
+			}
+			if cols[i].width > 0 && w > cols[i].width {
+				w = cols[i].width
+			}
+		}
+		out[i].width, out[i].grow = w, 0
 	}
 	return out
 }
@@ -81,53 +93,59 @@ func (s *desktop) sortHeader(c *ui.Context, p palette, page string, cols []colum
 	measured := map[int]float32{}
 	// A drag is applied once every title cell has been measured.
 	var dragged func()
-	row := ui.Row(c.Key("head")).FillWidth().Height(38).Shrink(0).Padding(0, 14, 0, pageInset).Gap(12).AlignItems(ui.Center).
-		Background(p.soft).BorderWidth(1, 0, 1, 0).BorderColor(p.line)
+	row := ui.Row(c.Key("head")).FillWidth().Height(32).Shrink(0).Padding(0, 14, 0, pageInset).Gap(12).AlignItems(ui.Center).
+		Background(p.subPanel).BorderWidth(1, 0, 1, 0).BorderColor(p.line).Clip()
 	// The column borders stand out while the pointer is over the header.
 	showGrips := row.Hovered()
 	row.Children(func() {
-		for n, i := range shown {
-			col := cols[i]
-			head := cell(c.Key(i), col.width, col.grow).FillHeight()
-			measured[i] = head.Bounds().W
-			head.Children(func() {
-				on := t.Sort == i+1
-				ink := p.muted
-				if on {
-					ink = p.text
-				}
-				title := clickable(c.Key("sort")).Label(tr("排序：", "Sort by ") + col.title).FillHeight().MinWidth(0).Gap(4).AlignItems(ui.Center)
-				if col.right {
-					// Keep the title clear of the border line at the cell's edge.
-					title.FillWidth().Justify(ui.End).Padding(0, 8, 0, 0)
-				}
-				if title.Hovered() {
-					ink = p.text
-				}
-				title.Children(func() {
-					ui.Text(c, col.title).FontSize(12).FontWeight(500).TextColor(ink).SingleLine().MinWidth(0)
+		ui.Row(c.Key("head-cols")).Grow(1).Width(0).MinWidth(0).FillHeight().Gap(12).AlignItems(ui.Center).Clip().Children(func() {
+			for n, i := range shown {
+				col := cols[i]
+				head := cell(c.Key(i), col.width, col.grow).FillHeight()
+				measured[i] = head.Bounds().W
+				head.Children(func() {
+					on := t.Sort == i+1
+					ink := p.muted
 					if on {
-						arrow := "↑"
-						if t.Desc {
-							arrow = "↓"
+						ink = p.text
+					}
+					title := clickable(c.Key("sort")).Label(tr("排序：", "Sort by ") + col.title).FillHeight().MinWidth(0).Gap(4).AlignItems(ui.Center)
+					if col.right {
+						// Keep the title clear of the border line at the cell's edge.
+						title.FillWidth().Justify(ui.End).Padding(0, 8, 0, 0)
+					}
+					if title.Hovered() {
+						ink = p.text
+					}
+					title.Children(func() {
+						ui.Text(c, col.title).FontSize(11).FontWeight(600).TextColor(ink).SingleLine().MinWidth(0)
+						if on {
+							arrow := "↑"
+							if t.Desc {
+								arrow = "↓"
+							}
+							ui.Text(c, arrow).FontSize(11).TextColor(p.accent).Shrink(0)
 						}
-						ui.Text(c, arrow).FontSize(11).TextColor(p.accent).Shrink(0)
+					})
+					if title.Clicked() {
+						next := tableLayout{Widths: t.Widths, Sort: i + 1}
+						next.Desc = on && !t.Desc
+						s.setTable(page, next)
+						s.savePrefs()
+					}
+					if n+1 < len(shown) {
+						if f := s.columnGrip(c, p, page, cols, i, measured, showGrips); f != nil {
+							dragged = f
+						}
 					}
 				})
-				if title.Clicked() {
-					next := tableLayout{Widths: t.Widths, Sort: i + 1}
-					next.Desc = on && !t.Desc
-					s.setTable(page, next)
-					s.savePrefs()
-				}
-				if n+1 < len(shown) {
-					if f := s.columnGrip(c, p, page, cols, i, measured, showGrips); f != nil {
-						dragged = f
-					}
-				}
+			}
+		})
+		if actions > 0 {
+			cell(c, actions, 0).Children(func() {
+				ui.Text(c, tr("操作", "Actions")).FontSize(11).FontWeight(600).TextColor(p.muted).FillWidth().TextAlign(ui.End).SingleLine()
 			})
 		}
-		ui.Box(c).Width(actions).Shrink(0)
 	})
 	if dragged != nil {
 		dragged()

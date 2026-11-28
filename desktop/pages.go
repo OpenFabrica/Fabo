@@ -326,7 +326,15 @@ func (s *desktop) imagesView(c *ui.Context, p palette) {
 						if !tight {
 							cell(rc, cols[3].width, 0).Children(func() {
 								text, ink := s.scanWords(p, img)
-								label(rc, text, ink)
+								if text == "—" {
+									label(rc, text, ink)
+									return
+								}
+								bg := p.soft
+								if ink != p.muted {
+									bg = ink.Alpha(0.13)
+								}
+								badgePill(rc, text, ink, bg)
 							})
 						}
 						if narrow {
@@ -643,8 +651,16 @@ func (s *desktop) volumesView(c *ui.Context, p palette) {
 		func(a, b volume) int { return cmp.Compare(a.Created, b.Created) },
 	})
 	const actionsWidth = 28
+	narrow, tight := s.narrow(), s.listWidth() < 500
+	var hidden []int
+	switch {
+	case tight:
+		hidden = []int{1, 3, 4}
+	case narrow:
+		hidden = []int{1, 4}
+	}
 	if !s.dockMax {
-		s.sortHeader(c, p, volumesPage, cols, nil, actionsWidth)
+		s.sortHeader(c, p, volumesPage, cols, hidden, actionsWidth)
 		if len(shown) == 0 {
 			title := tr("没有匹配的卷", "No matching volumes")
 			if len(s.volumes) == 0 {
@@ -663,16 +679,22 @@ func (s *desktop) volumesView(c *ui.Context, p palette) {
 					}
 					s.tableRow(rc, p, v.Name, v.Name, actionsWidth, nil, func() {
 						cell(rc, cols[0].width, cols[0].grow).Children(func() { label(rc, v.Name, p.text).FontWeight(500) })
-						cell(rc, cols[1].width, 0).Children(func() { label(rc, v.Driver, p.muted) })
+						if !narrow {
+							cell(rc, cols[1].width, 0).Children(func() { label(rc, v.Driver, p.muted) })
+						}
 						cell(rc, cols[2].width, 0).Children(func() { number(rc, size(v), p.text) })
-						cell(rc, cols[3].width, cols[3].grow).Children(func() {
-							if len(names) > 0 {
-								label(rc, strings.Join(names, ", "), p.text)
-							} else {
-								label(rc, "—", p.muted)
-							}
-						})
-						cell(rc, cols[4].width, 0).Children(func() { label(rc, since(s.now, v.Created), p.muted) })
+						if !tight {
+							cell(rc, cols[3].width, cols[3].grow).Children(func() {
+								if len(names) > 0 {
+									label(rc, strings.Join(names, ", "), p.text)
+								} else {
+									label(rc, "—", p.muted)
+								}
+							})
+						}
+						if !narrow {
+							cell(rc, cols[4].width, 0).Children(func() { label(rc, since(s.now, v.Created), p.muted) })
+						}
 					}, func() {
 						if toneIconButton(rc.Key("delete"), p, "trash", tr("删除 ", "Delete ")+v.Name, len(users) > 0, p.err).Clicked() {
 							s.pending = &confirmation{
@@ -730,6 +752,14 @@ func (s *desktop) networksView(c *ui.Context, p palette) {
 		func(a, b network) int { return cmp.Compare(a.Created, b.Created) },
 	})
 	const actionsWidth = 28
+	narrow, tight := s.narrow(), s.listWidth() < 500
+	var hidden []int
+	switch {
+	case tight:
+		hidden = []int{1, 2, 3, 4, 5}
+	case narrow:
+		hidden = []int{1, 3, 5}
+	}
 	dash := func(rc *ui.Context, text string, ink ui.Color) {
 		if text == "" {
 			label(rc, "—", p.muted)
@@ -738,7 +768,7 @@ func (s *desktop) networksView(c *ui.Context, p palette) {
 		label(rc, text, ink)
 	}
 	if !s.dockMax {
-		s.sortHeader(c, p, networksPage, cols, nil, actionsWidth)
+		s.sortHeader(c, p, networksPage, cols, hidden, actionsWidth)
 		if len(shown) == 0 {
 			empty(c, p, "network", tr("没有匹配的网络", "No matching networks"), "")
 		} else {
@@ -754,17 +784,27 @@ func (s *desktop) networksView(c *ui.Context, p palette) {
 								ui.Text(rc, tr("内置", "built-in")).FontSize(11).TextColor(p.sub).Padding(1, 7).Radius(10).Background(p.soft).Shrink(0)
 							}
 						})
-						cell(rc, cols[1].width, 0).Children(func() { label(rc, n.Driver, p.muted) })
-						cell(rc, cols[2].width, 0).Children(func() { dash(rc, n.Subnet, p.text) })
-						cell(rc, cols[3].width, 0).Children(func() { dash(rc, n.Gateway, p.muted) })
-						cell(rc, cols[4].width, 0).Children(func() {
-							if users > 0 {
-								label(rc, strconv.Itoa(users), p.text)
-							} else {
-								label(rc, "—", p.muted)
-							}
-						})
-						cell(rc, cols[5].width, 0).Children(func() { label(rc, since(s.now, n.Created), p.muted) })
+						if !narrow {
+							cell(rc, cols[1].width, 0).Children(func() { label(rc, n.Driver, p.muted) })
+						}
+						if !tight {
+							cell(rc, cols[2].width, 0).Children(func() { dash(rc, n.Subnet, p.text) })
+						}
+						if !narrow {
+							cell(rc, cols[3].width, 0).Children(func() { dash(rc, n.Gateway, p.muted) })
+						}
+						if !tight {
+							cell(rc, cols[4].width, 0).Children(func() {
+								if users > 0 {
+									label(rc, strconv.Itoa(users), p.text)
+								} else {
+									label(rc, "—", p.muted)
+								}
+							})
+						}
+						if !narrow {
+							cell(rc, cols[5].width, 0).Children(func() { label(rc, since(s.now, n.Created), p.muted) })
+						}
 					}, func() {
 						if toneIconButton(rc.Key("delete"), p, "trash", tr("删除 ", "Delete ")+n.Name, n.builtin() || users > 0, p.err).Clicked() {
 							s.pending = &confirmation{
@@ -795,13 +835,14 @@ func (s *desktop) networksView(c *ui.Context, p palette) {
 	}
 }
 
-// tile is one count of the overview: a card that opens its page. The
-// page's icon sits in an accent chip at its corner.
-func (s *desktop) tile(c *ui.Context, p palette, page, title, big, small string, ink ui.Color) {
-	b := clickable(c.Key("tile-"+page)).Label(title).Grow(1).Width(0).MinWidth(0).Padding(16, 18).
-		AlignItems(ui.Stretch).Justify(ui.Start).Radius(12).Background(p.panel).Border(1, p.line)
+// kpiTile is one overview KPI card matching Direction A: icon + label and
+// status pill on top, big tabular metric (with optional quiet suffix) in the
+// middle, and a two-sided footer metadata row at the bottom.
+func (s *desktop) kpiTile(c *ui.Context, p palette, page, title, badge string, badgeFg, badgeBg ui.Color, big, suffix, footLeft, footRight string, footRightInk ui.Color) {
+	b := clickable(c.Key("tile-"+page)).Label(title).Grow(1).Width(0).MinWidth(0).Padding(14, 16).
+		AlignItems(ui.Stretch).Justify(ui.Start).Radius(10).Background(p.card).Border(1, p.line)
 	if b.Hovered() {
-		b.Border(1, p.raised.Mix(p.text, 0.08)).Shadow(0, 2, 6, 0, ui.RGBA(16, 24, 40, 0.05))
+		b.Border(1, p.lineStrong).Shadow(0, 2, 6, 0, ui.RGBA(16, 24, 40, 0.06))
 	}
 	icon := "grid"
 	for _, n := range navItems {
@@ -809,19 +850,26 @@ func (s *desktop) tile(c *ui.Context, p palette, page, title, big, small string,
 			icon = n.icon
 		}
 	}
-	// A button lays its children in a row; the card stacks a label line
-	// over the figure.
 	b.Children(func() {
-		ui.Column(c).Grow(1).Width(0).MinWidth(0).Gap(12).Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-				ui.Text(c, title).FontSize(13).TextColor(p.sub).Grow(1)
-				ui.Box(c).Size(30, 30).Radius(8).Background(p.accent.Alpha(0.1)).Center().Children(func() {
-					ui.Icon(c, icons[icon]).Size(16, 16).TextColor(p.accent)
-				})
+		ui.Column(c).Grow(1).Width(0).MinWidth(0).Gap(10).Children(func() {
+			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, icons[icon]).Size(14, 14).Shrink(0).TextColor(p.muted)
+				ui.Text(c, title).FontSize(12.5).FontWeight(600).TextColor(p.sub).SingleLine().Grow(1).MinWidth(0)
+				if badge != "" {
+					badgePill(c, badge, badgeFg, badgeBg)
+				}
 			})
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.End).Children(func() {
-				ui.Text(c, big).FontSize(28).FontWeight(600).LetterSpacing(-0.6).FontFeatures("tnum").TextColor(p.text).Shrink(0)
-				ui.Text(c, small).FontSize(12.5).FontFeatures("tnum").TextColor(ink).SingleLine().MinWidth(0).Padding(0, 0, 5)
+			ui.Row(c).FillWidth().Gap(5).AlignItems(ui.End).Children(func() {
+				ui.Text(c, big).Font(mono).FontSize(24).FontWeight(700).LetterSpacing(-0.6).FontFeatures("tnum").TextColor(p.text).Shrink(0)
+				if suffix != "" {
+					ui.Text(c, suffix).Font(mono).FontSize(13).FontWeight(500).FontFeatures("tnum").TextColor(p.muted).SingleLine().Padding(0, 0, 3)
+				}
+			})
+			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, footLeft).FontSize(11.5).TextColor(p.muted).SingleLine().Grow(1).MinWidth(0)
+				if footRight != "" {
+					ui.Text(c, footRight).FontSize(11.5).TextColor(footRightInk).SingleLine().Shrink(0)
+				}
 			})
 		})
 	})
@@ -832,18 +880,32 @@ func (s *desktop) tile(c *ui.Context, p palette, page, title, big, small string,
 
 // panel is one titled card of the overview grid.
 func panel(c *ui.Context, p palette, grow float32, head, body func()) {
-	ui.Column(c).Grow(grow).Width(0).MinWidth(0).Padding(16, 18, 18).Gap(12).
-		Radius(12).Background(p.panel).Border(1, p.line).Children(func() {
-		ui.Row(c).FillWidth().Height(28).Gap(10).AlignItems(ui.Center).Children(head)
+	ui.Column(c).Grow(grow).Width(0).MinWidth(0).Padding(15, 16, 16).Gap(11).
+		Radius(10).Background(p.card).Border(1, p.line).Children(func() {
+		ui.Row(c).FillWidth().Height(26).Gap(10).AlignItems(ui.Center).Children(head)
 		body()
 	})
 }
 
-// overview is the engine at a glance: counts, load, disk, the busiest
-// containers and what happened lately.
+// confirmCleanup asks before removing stopped containers, unused images and
+// build cache.
+func (s *desktop) confirmCleanup() {
+	s.pending = &confirmation{
+		title: tr("清理未使用的数据？", "Remove unused data?"),
+		body:  tr("删除已停止的容器、未使用的镜像和构建缓存。", "Removes stopped containers, unused images and the build cache."),
+		ok:    tr("清理", "Remove"), run: s.cleanup,
+	}
+}
+
+// overview is the engine at a glance: KPI bento strip, CPU + memory trend,
+// sparse disk breakdown, Compose stacks + busiest containers and recent events.
 func (s *desktop) overview(c *ui.Context, p palette) {
 	running, failed := 0, 0
+	projects := map[string]bool{}
 	for _, x := range s.containers {
+		if x.Project != "" {
+			projects[x.Project] = true
+		}
 		switch x.bucket() {
 		case "running":
 			running++
@@ -852,38 +914,63 @@ func (s *desktop) overview(c *ui.Context, p palette) {
 		}
 	}
 	var imageSize int64
+	imagesInUse := 0
 	for _, img := range s.images {
 		imageSize += img.Size
+		if len(s.imageUsers(img)) > 0 {
+			imagesInUse++
+		}
 	}
-	head := func(title string) { ui.Text(c, title).FontSize(14).FontWeight(600).TextColor(p.text) }
-	figure := func(text string) { ui.Text(c, text).FontSize(12).FontFeatures("tnum").TextColor(p.muted) }
+	volsInUse := 0
+	for _, v := range s.volumes {
+		if len(s.volumeUsers(v.Name)) > 0 {
+			volsInUse++
+		}
+	}
+	head := func(title string) { ui.Text(c, title).FontSize(12.5).FontWeight(600).TextColor(p.sub) }
+	figure := func(text string) { ui.Text(c, text).Font(mono).FontSize(12).FontFeatures("tnum").TextColor(p.muted) }
 	ui.Scroll(c.Key("overview")).Fill().Grow(1).MinHeight(0).Children(func() {
-		ui.Column(c.Key("cards")).FillWidth().Padding(0, pageInset, pageInset).Gap(14).Children(func() {
-			ui.Row(c.Key("tiles")).FillWidth().Gap(14).AlignItems(ui.Stretch).Children(func() {
-				small, ink := tr("运行中", "running"), p.muted
+		ui.Column(c.Key("cards")).FillWidth().Padding(0, pageInset, pageInset).Gap(12).Children(func() {
+			ui.Row(c.Key("tiles")).FillWidth().Gap(12).AlignItems(ui.Stretch).Children(func() {
+				cBadge, cFg, cBg := tr("运行中", "running"), p.ok, p.ok.Alpha(0.13)
 				if failed > 0 {
-					small, ink = fmt.Sprintf(tr("%d 个异常", "%d failed"), failed), p.err
+					cBadge, cFg, cBg = fmt.Sprintf(tr("%d 个异常", "%d failed"), failed), p.err, p.err.Alpha(0.13)
 				}
-				s.tile(c, p, containersPage, tr("容器", "Containers"), fmt.Sprintf("%d / %d", running, len(s.containers)), small, ink)
-				s.tile(c, p, imagesPage, tr("镜像", "Images"), strconv.Itoa(len(s.images)), displaySize(imageSize), p.muted)
-				s.tile(c, p, volumesPage, tr("卷", "Volumes"), strconv.Itoa(len(s.volumes)), tr("本地", "local"), p.muted)
-				s.tile(c, p, networksPage, tr("网络", "Networks"), strconv.Itoa(len(s.networks)), "bridge", p.muted)
+				cFootLeft := fmt.Sprintf(tr("%d 个 Compose", "%d Compose"), len(projects))
+				cFootRight, cFootInk := s.domainSuffix(), p.muted
+				if s.namesOK && s.names.HTTPS {
+					cFootRight, cFootInk = "HTTPS", p.ok
+				}
+				s.kpiTile(c, p, containersPage, tr("容器", "Containers"), cBadge, cFg, cBg,
+					strconv.Itoa(running), fmt.Sprintf("/ %d", len(s.containers)), cFootLeft, cFootRight, cFootInk)
+
+				s.kpiTile(c, p, imagesPage, tr("镜像", "Images"), displaySize(imageSize), p.accent, p.accent.Alpha(0.13),
+					strconv.Itoa(len(s.images)), "", tr("安全扫描", "Security"),
+					fmt.Sprintf(tr("%d 使用中", "%d in use"), imagesInUse), p.muted)
+
+				s.kpiTile(c, p, volumesPage, tr("卷", "Volumes"), tr("本地", "local"), p.muted, p.soft,
+					strconv.Itoa(len(s.volumes)), "", fmt.Sprintf(tr("%d 使用中", "%d in use"), volsInUse),
+					fmt.Sprintf(tr("%d 未使用", "%d unused"), len(s.volumes)-volsInUse), p.muted)
+
+				s.kpiTile(c, p, networksPage, tr("网络", "Networks"), "bridge", p.muted, p.soft,
+					strconv.Itoa(len(s.networks)), "", "172.18–31 /20", "DNS", p.muted)
 			})
-			ui.Row(c.Key("load")).FillWidth().Gap(14).AlignItems(ui.Stretch).Children(func() {
-				panel(c, p, 1.5, func() {
-					head("CPU")
-					figure(fmt.Sprintf("%.0f%%", s.cpuNow()))
-					figure(fmt.Sprintf(tr("%d 核", "%d cores"), s.cores()))
+			ui.Row(c.Key("load")).FillWidth().Gap(12).AlignItems(ui.Stretch).Children(func() {
+				panel(c, p, 1.45, func() {
+					head(tr("CPU 与内存", "CPU & Memory"))
+					ui.Box(c).Grow(1)
+					figure(fmt.Sprintf("%.0f%% · %s", s.cpuNow(), fmt.Sprintf(tr("%d 核", "%d cores"), s.cores())))
 				}, func() {
 					s.cpuChart(c, p)
 					used, total := s.memoryUse()
+					ui.Box(c).FillWidth().Height(1).Background(p.line)
 					ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-						head(tr("内存", "Memory"))
+						ui.Text(c, tr("内存", "Memory")).FontSize(12).TextColor(p.sub).Grow(1)
 						text := displaySize(used)
 						if total > 0 {
 							text += " / " + displaySize(total)
 						}
-						figure(text)
+						ui.Text(c, text).Font(mono).FontSize(12).FontWeight(600).FontFeatures("tnum").TextColor(p.text)
 					})
 					meter(c, p, float64(used)/float64(max(1, total)), 6, p.accent)
 				})
@@ -891,17 +978,23 @@ func (s *desktop) overview(c *ui.Context, p palette) {
 					head(tr("磁盘", "Disk"))
 					ui.Box(c).Grow(1)
 					if button(c.Key("cleanup"), p, tr("清理", "Clean up"), "", plainButton, false) {
-						s.pending = &confirmation{
-							title: tr("清理未使用的数据？", "Remove unused data?"),
-							body:  tr("删除已停止的容器、未使用的镜像和构建缓存。", "Removes stopped containers, unused images and the build cache."),
-							ok:    tr("清理", "Remove"), run: s.cleanup,
-						}
+						s.confirmCleanup()
 					}
 				}, func() { s.diskBody(c, p) })
 			})
-			ui.Row(c.Key("lists")).FillWidth().Gap(14).AlignItems(ui.Stretch).Children(func() {
-				panel(c, p, 1.5, func() { head(tr("占用最高", "Busiest")) }, func() { s.busiest(c, p) })
-				panel(c, p, 1, func() { head(tr("最近事件", "Recent events")) }, func() { s.recent(c, p) })
+			ui.Row(c.Key("lists")).FillWidth().Gap(12).AlignItems(ui.Stretch).Children(func() {
+				panel(c, p, 1.45, func() {
+					head(tr("占用最高", "Busiest"))
+					ui.Box(c).Grow(1)
+					if button(c.Key("overview-all-containers"), p, tr("全部", "All"), "", ghostButton, false) {
+						s.navigate(containersPage)
+					}
+				}, func() { s.busiest(c, p) })
+				panel(c, p, 1, func() {
+					head(tr("最近事件", "Recent events"))
+					ui.Box(c).Grow(1)
+					ui.Text(c, tr("最近 1 小时", "Last hour")).Font(mono).FontSize(11).TextColor(p.muted)
+				}, func() { s.recent(c, p) })
 			})
 		})
 	})
@@ -909,7 +1002,6 @@ func (s *desktop) overview(c *ui.Context, p palette) {
 
 // cleanup removes stopped containers, then unused images, then the build cache.
 func (s *desktop) cleanup() {
-	s.disk = nil
 	s.run(5*time.Minute, func(ctx context.Context) func() {
 		var err error
 		for _, path := range []string{"/containers/prune", "/images/prune?filters=" + url.QueryEscape(`{"dangling":["false"]}`), "/build/prune?all=1"} {
@@ -917,15 +1009,19 @@ func (s *desktop) cleanup() {
 				err = e
 			}
 		}
-		return func() { s.settle(err, tr("已清理未使用的数据", "Unused data removed")) }
+		return func() {
+			s.diskAt = time.Time{}
+			s.settle(err, tr("已清理未使用的数据", "Unused data removed"))
+			s.refreshDisk(true)
+		}
 	})
 }
 
-// cpuChart plots the engine's CPU load over the last minutes. The scale
-// follows the peak, with a floor so that a quiet engine draws a low line.
+// cpuChart plots the engine's CPU load over the last minutes with a soft
+// area fill under the curve.
 func (s *desktop) cpuChart(c *ui.Context, p palette) {
 	values := s.cpuHist
-	ui.Box(c.Key("cpu-chart")).FillWidth().Height(110).Draw(func(pt *ui.Painter, r ui.Rect) {
+	ui.Box(c.Key("cpu-chart")).FillWidth().Height(96).Draw(func(pt *ui.Painter, r ui.Rect) {
 		for i := 1; i < 4; i++ {
 			y := r.Y + r.H*float32(i)/4
 			pt.Line(r.X, y, r.X+r.W, y, 1, p.line)
@@ -937,20 +1033,27 @@ func (s *desktop) cpuChart(c *ui.Context, p palette) {
 		for _, v := range values {
 			peak = max(peak, v*1.15)
 		}
-		// The newest reading sits at the right edge; a short history
-		// starts partway across rather than being stretched.
 		const span = 90
 		points := make([][2]float32, len(values))
 		for i, v := range values {
 			x := r.X + r.W*float32(span-len(values)+i)/float32(span-1)
-			points[i] = [2]float32{x, r.Y + r.H*(1-v/peak)}
+			y := r.Y + r.H*(1-v/peak)
+			points[i] = [2]float32{x, y}
 		}
-		pt.StrokePolyline(points, 1.5, p.accent)
+		stepW := max(2, r.W/float32(span-1)+0.6)
+		fill := p.accent.Alpha(0.14)
+		for _, pt2 := range points {
+			h := r.Y + r.H - pt2[1]
+			if h > 0 {
+				pt.Fill(ui.Rect{X: pt2[0] - stepW/2, Y: pt2[1], W: stepW, H: h}, fill, 0)
+			}
+		}
+		pt.StrokePolyline(points, 1.8, p.accent)
 	})
 }
 
-// diskBody shows what the engine's disk holds. It is measured only while
-// the VM is awake, because asking wakes it.
+// diskBody shows what the engine's disk holds: total readout, segmented bar,
+// and a clean 2x2 legend grid.
 func (s *desktop) diskBody(c *ui.Context, p palette) {
 	d := s.disk
 	if d == nil {
@@ -977,24 +1080,98 @@ func (s *desktop) diskBody(c *ui.Context, p palette) {
 	for _, part := range parts {
 		total += part.size
 	}
-	ui.Row(c).FillWidth().Height(10).Gap(3).Children(func() {
+	ui.Row(c).FillWidth().Gap(6).AlignItems(ui.End).Children(func() {
+		ui.Text(c, displaySize(total)).Font(mono).FontSize(14).FontWeight(700).FontFeatures("tnum").TextColor(p.text)
+		if d.diskTotal > 0 {
+			ui.Text(c, "/ "+displaySize(d.diskTotal)).Font(mono).FontSize(12).FontFeatures("tnum").TextColor(p.muted)
+		}
+		if s.diskLoading {
+			ui.Box(c).Grow(1)
+			ui.Text(c, tr("更新中…", "Updating…")).FontSize(11).TextColor(p.muted)
+		}
+	})
+	ui.Row(c).FillWidth().Height(10).Gap(2).Children(func() {
 		for _, part := range parts {
 			if part.size > 0 {
 				ui.Box(c).Width(0).Grow(float32(part.size) / float32(max(1, total))).FillHeight().Radius(3).Background(part.ink)
 			}
 		}
 	})
-	for _, part := range parts {
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(10, 10).Radius(3).Shrink(0).Background(part.ink)
-			ui.Text(c, part.name).FontSize(12.5).TextColor(p.sub).Grow(1)
-			ui.Text(c, displaySize(part.size)).Font(mono).FontSize(11.5).FontFeatures("tnum").TextColor(p.text)
+	legendItem := func(idx int) {
+		part := parts[idx]
+		ui.Row(c.Key(idx)).Grow(1).Width(0).MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
+			ui.Box(c).Size(9, 9).Radius(2.5).Shrink(0).Background(part.ink)
+			ui.Text(c, part.name).FontSize(12).TextColor(p.sub).SingleLine().Grow(1).MinWidth(0)
+			ui.Text(c, displaySize(part.size)).Font(mono).FontSize(11.5).FontWeight(500).FontFeatures("tnum").TextColor(p.text).Shrink(0)
 		})
 	}
+	ui.Column(c).FillWidth().Gap(8).Padding(4, 0, 0).Children(func() {
+		ui.Row(c).FillWidth().Gap(16).Children(func() { legendItem(0); legendItem(1) })
+		ui.Row(c).FillWidth().Gap(16).Children(func() { legendItem(2); legendItem(3) })
+	})
 }
 
-// busiest lists the five running containers using the most CPU.
+// busiest lists active Compose stacks with quick actions and the running
+// containers using the most CPU.
 func (s *desktop) busiest(c *ui.Context, p palette) {
+	type stackInfo struct {
+		name    string
+		members []container
+		running int
+	}
+	var stacks []stackInfo
+	byName := map[string]int{}
+	for _, x := range s.containers {
+		if x.Project == "" {
+			continue
+		}
+		idx, ok := byName[x.Project]
+		if !ok {
+			idx = len(stacks)
+			byName[x.Project] = idx
+			stacks = append(stacks, stackInfo{name: x.Project})
+		}
+		stacks[idx].members = append(stacks[idx].members, x)
+		if x.State == "running" {
+			stacks[idx].running++
+		}
+	}
+	if len(stacks) > 0 {
+		ui.Row(c.Key("overview-stacks")).FillWidth().Gap(10).Children(func() {
+			for _, st := range stacks[:min(2, len(stacks))] {
+				st := st
+				ui.Column(c.Key("st-"+st.name)).Grow(1).Width(0).MinWidth(0).Padding(10, 12).Gap(6).
+					Radius(8).Background(p.subPanel).Border(1, p.line).Children(func() {
+					ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+						open := clickable(c.Key("open")).Label(st.name).Grow(1).Width(0).MinWidth(0).Gap(7).AlignItems(ui.Center).Justify(ui.Start)
+						open.Children(func() {
+							kind := "stopped"
+							if st.running > 0 {
+								kind = "running"
+							}
+							dot(c, p, kind)
+							ui.Text(c, st.name).FontSize(12.5).FontWeight(600).TextColor(p.text).SingleLine().Grow(1).MinWidth(0)
+						})
+						if open.Clicked() {
+							s.open(containersPage, projectKey(st.name))
+						}
+						if st.running > 0 {
+							if iconButton(c.Key("restart"), p, "restart", tr("全部重启 ", "Restart all in ")+st.name, false).Clicked() {
+								s.changeContainers(st.members, "restart")
+							}
+							if iconButton(c.Key("stop"), p, "stop", tr("全部停止 ", "Stop all in ")+st.name, false).Clicked() {
+								s.changeContainers(st.members, "stop")
+							}
+						} else if iconButton(c.Key("start"), p, "play", tr("全部启动 ", "Start all in ")+st.name, false).Clicked() {
+							s.changeContainers(st.members, "start")
+						}
+					})
+					ui.Text(c, fmt.Sprintf(tr("%d/%d 运行中", "%d/%d running"), st.running, len(st.members))).
+						Font(mono).FontSize(11).FontFeatures("tnum").TextColor(p.muted).SingleLine()
+				})
+			}
+		})
+	}
 	var live []container
 	for _, x := range s.containers {
 		if x.State == "running" && s.usage[x.ID] != nil {
@@ -1009,7 +1186,7 @@ func (s *desktop) busiest(c *ui.Context, p palette) {
 	ui.Column(c).FillWidth().Children(func() {
 		for _, x := range live[:min(5, len(live))] {
 			u := s.usage[x.ID]
-			b := clickable(c.Key(x.ID)).Label(tr("打开 ", "Open ") + x.Name).FillWidth().Height(36).PaddingX(6).Gap(10).Radius(8).
+			b := clickable(c.Key(x.ID)).Label(tr("打开 ", "Open ") + x.Name).FillWidth().Height(36).PaddingX(6).Gap(10).Radius(7).
 				AlignItems(ui.Center).Justify(ui.Start)
 			if b.Hovered() {
 				b.Background(p.hover)
@@ -1017,8 +1194,8 @@ func (s *desktop) busiest(c *ui.Context, p palette) {
 			b.Children(func() {
 				dot(c, p, "running")
 				cell(c, 0, 1).Children(func() { label(c, x.Name, p.text) })
-				spark(c, p, u.hist, 90)
-				cell(c, 56, 0).Children(func() { number(c, fmt.Sprintf("%.1f%%", u.cpu), p.text) })
+				spark(c, p, u.hist, 84)
+				cell(c, 54, 0).Children(func() { number(c, fmt.Sprintf("%.1f%%", u.cpu), p.text) })
 				cell(c, 64, 0).Children(func() { number(c, displaySize(int64(u.memory)), p.muted) })
 			})
 			if b.Clicked() {
@@ -1028,7 +1205,8 @@ func (s *desktop) busiest(c *ui.Context, p palette) {
 	})
 }
 
-// recent lists the latest container and image events of the last hour.
+// recent lists the latest container and image events of the last hour with
+// rounded semantic status pills.
 func (s *desktop) recent(c *ui.Context, p palette) {
 	if len(s.events) == 0 {
 		ui.Text(c, tr("最近一小时没有事件", "Nothing in the last hour")).FontSize(12).TextColor(p.muted)
@@ -1050,11 +1228,17 @@ func (s *desktop) recent(c *ui.Context, p palette) {
 			if action == "" {
 				action = ev.Action
 			}
-			ui.Row(c.Key(i)).FillWidth().Height(36).PaddingX(6).Gap(10).AlignItems(ui.Center).Children(func() {
+			ink := stateColor(p, kind)
+			bg := p.soft
+			if kind != "stopped" {
+				bg = ink.Alpha(0.13)
+			}
+			ui.Row(c.Key(i)).FillWidth().Height(36).PaddingX(6).Gap(10).AlignItems(ui.Center).
+				BorderWidth(0, 0, 1, 0).BorderColor(p.line).Children(func() {
 				dot(c, p, kind)
 				cell(c, 0, 1).Children(func() { label(c, ev.Name, p.text) })
-				label(c, action, stateColor(p, kind)).Shrink(0)
-				cell(c, 76, 0).Children(func() { number(c, since(s.now, ev.Time), p.muted) })
+				badgePill(c, action, ink, bg)
+				cell(c, 68, 0).Children(func() { number(c, since(s.now, ev.Time), p.muted) })
 			})
 		}
 	})

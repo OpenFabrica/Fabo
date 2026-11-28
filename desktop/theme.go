@@ -13,11 +13,12 @@ import (
 )
 
 // palette is the window's color set; one exists per appearance. bg is the
-// shell around the pages, panel the card a page sits on, soft the fill of
-// fields and quiet buttons, sub the text one step quieter than text.
+// shell around the pages, panel the stage card a page sits on, card an
+// elevated card on the page, subPanel the quiet detail dock surface, soft the
+// fill of fields and segmented tracks, sub the text one step quieter than text.
 type palette struct {
-	bg, panel, raised, line, hover, soft, text, sub, muted ui.Color
-	link, ok, err, warn, accent, onAccent                  ui.Color
+	bg, panel, card, subPanel, raised, line, lineStrong, hover, soft, text, sub, muted ui.Color
+	link, ok, err, warn, accent, onAccent                                              ui.Color
 }
 
 // accentChoice is one accent Settings offers, as a tone for the dark
@@ -26,9 +27,9 @@ type palette struct {
 type accentChoice struct{ id, zh, en, dark, light string }
 
 var accents = []accentChoice{
-	{"blue", "蓝色", "Blue", "#4C6EF5", "#3B5BDB"},
+	{"blue", "蓝色", "Blue", "#4F7CFF", "#3B5BDB"},
 	{"purple", "紫色", "Purple", "#8C6EF5", "#6B4FD8"},
-	{"teal", "青色", "Teal", "#14A394", "#0B7F74"},
+	{"teal", "青色", "Teal", "#14B8A6", "#0B7F74"},
 	{"pink", "粉色", "Pink", "#E0457F", "#C71F6C"},
 	{"green", "绿色", "Green", "#28A05A", "#1B7F45"},
 }
@@ -48,21 +49,24 @@ func accentColor(id string, dark bool) ui.Color {
 	return ui.Hex(choice.light)
 }
 
-// colors returns the dark or light palette with the chosen accent. Every
-// text color keeps at least 4.5:1 against both the card and the shell.
+// colors returns the dark or light palette with the chosen accent (Direction A:
+// Precision Bench). Every text color keeps at least 4.5:1 against both the
+// stage card and the shell.
 func colors(dark bool, accent string) palette {
 	if dark {
 		return palette{
-			bg: ui.Hex("#0E1115"), panel: ui.Hex("#161A20"), raised: ui.Hex("#20252D"), line: ui.Hex("#232831"),
-			hover: ui.Hex("#1C2128"), soft: ui.Hex("#1E232A"), text: ui.Hex("#E8EAED"), sub: ui.Hex("#A9B0BB"), muted: ui.Hex("#8B93A0"),
-			link: ui.Hex("#86A6FF"), ok: ui.Hex("#4CC38A"), err: ui.Hex("#F0756B"), warn: ui.Hex("#E3B341"),
+			bg: ui.Hex("#0C0E13"), panel: ui.Hex("#13161D"), card: ui.Hex("#171B23"), subPanel: ui.Hex("#12151C"),
+			raised: ui.Hex("#202530"), line: ui.Hex("#232834"), lineStrong: ui.Hex("#303747"),
+			hover: ui.Hex("#1C212B"), soft: ui.Hex("#1B2029"), text: ui.Hex("#EDF0F5"), sub: ui.Hex("#A9B2C1"), muted: ui.Hex("#7E8797"),
+			link: ui.Hex("#648DFF"), ok: ui.Hex("#3DD68C"), err: ui.Hex("#F87171"), warn: ui.Hex("#F0B429"),
 			accent: accentColor(accent, true), onAccent: ui.Hex("#FFFFFF"),
 		}
 	}
 	return palette{
-		bg: ui.Hex("#F4F6F9"), panel: ui.Hex("#FFFFFF"), raised: ui.Hex("#ECEFF3"), line: ui.Hex("#ECEEF2"),
-		hover: ui.Hex("#F6F7F9"), soft: ui.Hex("#F2F4F7"), text: ui.Hex("#171A1F"), sub: ui.Hex("#4B5361"), muted: ui.Hex("#646B78"),
-		link: ui.Hex("#3B5BDB"), ok: ui.Hex("#17804A"), err: ui.Hex("#C2352C"), warn: ui.Hex("#9A6700"),
+		bg: ui.Hex("#EFF1F5"), panel: ui.Hex("#FFFFFF"), card: ui.Hex("#FFFFFF"), subPanel: ui.Hex("#F8F9FB"),
+		raised: ui.Hex("#E6E9F0"), line: ui.Hex("#E2E6ED"), lineStrong: ui.Hex("#CFD6E1"),
+		hover: ui.Hex("#F5F7FA"), soft: ui.Hex("#F2F4F8"), text: ui.Hex("#11141A"), sub: ui.Hex("#475061"), muted: ui.Hex("#687283"),
+		link: ui.Hex("#3B5BDB"), ok: ui.Hex("#15803D"), err: ui.Hex("#C92A2A"), warn: ui.Hex("#B45309"),
 		accent: accentColor(accent, false), onAccent: ui.Hex("#FFFFFF"),
 	}
 }
@@ -213,9 +217,15 @@ var icons = map[string]*ui.SVG{
 	"plug":     lineIcon(`<path d="M9 8l-2.5 2.5a3.5 3.5 0 000 5l2 2a3.5 3.5 0 005 0L16 15M8 8l8 8M15 9l2.5-2.5a3.5 3.5 0 000-5M11 5.5L13 3.5M18.5 11l2-2M3 21l3.5-3.5M17.5 17.5L21 21"/>`),
 	"wrench":   lineIcon(`<path d="M14.5 6.5a4 4 0 005 5l-8.8 8.8a2 2 0 01-2.8-2.8l8.8-8.8a4 4 0 01-2.2-2.2z"/><path d="M14.5 6.5a4 4 0 015-3l-2.5 2.5.5 2 2 .5 2.5-2.5a4 4 0 01-3 5"/>`),
 	"settings": lineIcon(`<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/>`),
-	"info":     lineIcon(`<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/>`),
-	"pulse":    lineIcon(`<path d="M3 12h4l3-7 4 14 3-7h4"/>`),
-	"monitor":  lineIcon(`<rect x="3" y="4.5" width="18" height="12" rx="2"/><path d="M8.5 20h7M12 16.5V20"/>`),
+	"info":         lineIcon(`<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/>`),
+	"pulse":        lineIcon(`<path d="M3 12h4l3-7 4 14 3-7h4"/>`),
+	"monitor":      lineIcon(`<rect x="3" y="4.5" width="18" height="12" rx="2"/><path d="M8.5 20h7M12 16.5V20"/>`),
+	"panel-bottom": lineIcon(`<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 14h17"/>`),
+	"split":        lineIcon(`<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M12 4.5v15"/>`),
+	"sun":          lineIcon(`<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>`),
+	"moon":         lineIcon(`<path d="M20 14.5A8.5 8.5 0 119.5 4a6.5 6.5 0 0010.5 10.5z"/>`),
+	"command":      lineIcon(`<path d="M18 3a3 3 0 00-3 3v12a3 3 0 003 3 3 3 0 003-3 3 3 0 00-3-3H6a3 3 0 00-3 3 3 3 0 003 3 3 3 0 003-3V6a3 3 0 00-3-3 3 3 0 00-3 3 3 3 0 003 3h12a3 3 0 003-3 3 3 0 00-3-3z"/>`),
+	"arrow-right":  lineIcon(`<path d="M5 12h14M13 6l6 6-6 6"/>`),
 }
 
 // mono is the monospace family of tables, IDs and logs. The view sets it
@@ -398,28 +408,31 @@ func labeledButton(c *ui.Context, p palette, text, label, icon string, kind int,
 // buttonElement draws labeledButton and returns the button itself, for one
 // that does more than report a click, as opening a menu.
 func buttonElement(c *ui.Context, p palette, text, label, icon string, kind int, disabled bool) ui.Element {
-	b := ui.ButtonBase(c).Label(label).Height(32).PaddingX(12).Gap(6).Shrink(0).
-		AlignItems(ui.Center).Justify(ui.Center).Radius(8).Disabled(disabled).Cursor(pointerFor(disabled))
-	bg, ink := p.soft, p.text
+	b := ui.ButtonBase(c).Label(label).Height(30).PaddingX(11).Gap(6).Shrink(0).
+		AlignItems(ui.Center).Justify(ui.Center).Radius(7).Disabled(disabled).Cursor(pointerFor(disabled))
+	bg, ink := p.card, p.text
 	switch kind {
+	case plainButton:
+		b.Border(1, p.lineStrong)
 	case primaryButton:
 		bg, ink = p.accent, p.onAccent
-		b.Shadow(0, 1, 2, 0, ui.RGBA(16, 24, 40, 0.12))
+		b.Shadow(0, 1, 2, 0, ui.RGBA(16, 24, 40, 0.14))
 	case dangerButton:
 		bg, ink = p.err, ui.Hex("#FFFFFF")
 	case ghostButton:
 		bg, ink = ui.Transparent, p.sub
 	case removeButton:
-		ink = p.err
+		bg, ink = p.err.Alpha(0.11), p.err
 	}
 	if b.Hovered() && !disabled {
 		switch kind {
 		case plainButton:
-			bg = p.raised
+			bg = p.hover
+			b.Border(1, p.muted)
 		case removeButton:
-			bg = p.err.Alpha(0.1)
+			bg, ink = p.err, ui.Hex("#FFFFFF")
 		case ghostButton:
-			bg, ink = p.soft, p.text
+			bg, ink = p.raised, p.text
 		default:
 			bg = bg.Mix(p.text, 0.1)
 		}
@@ -428,6 +441,9 @@ func buttonElement(c *ui.Context, p palette, text, label, icon string, kind int,
 		// A disabled button keeps its shape but drops its color, so the
 		// label stays readable on either appearance.
 		bg, ink = p.soft, p.muted.Alpha(0.7)
+		if kind == plainButton {
+			b.Border(1, p.line)
+		}
 		if kind == ghostButton {
 			bg = ui.Transparent
 		}
@@ -441,31 +457,40 @@ func buttonElement(c *ui.Context, p palette, text, label, icon string, kind int,
 	return b
 }
 
-// filters is the segmented row of list filters: a soft track whose chosen
-// segment is a raised white chip, each with the number of rows it shows.
-// It reports whether the choice changed.
+// filters is the segmented row of list filters: a soft track with a 1px
+// hairline border whose chosen segment is a crisp raised chip.
 func filters(c *ui.Context, p palette, label string, selected *int, labels []string, counts []int) bool {
 	parts := ui.SegmentedBase(c, selected, len(labels))
-	track := parts.Track.Label(label).Height(34).Shrink(0).Padding(3).Gap(2).AlignItems(ui.Stretch).Radius(10).Background(p.soft)
+	track := parts.Track.Label(label).Height(31).Shrink(0).Padding(2).Gap(2).AlignItems(ui.Stretch).
+		Radius(8).Background(p.soft).Border(1, p.line)
 	track.Children(func() {
 		for i, text := range labels {
-			seg := parts.Segment(i).PaddingX(12).Gap(6).Radius(7).Center().Cursor(ui.CursorPointer)
+			seg := parts.Segment(i).PaddingX(10).Gap(5).Radius(6).Center().Cursor(ui.CursorPointer)
 			ink := p.sub
+			weight := 500
 			if i == *selected {
-				seg.Background(p.panel).Shadow(0, 1, 2, 0, ui.RGBA(16, 24, 40, 0.08)).Border(1, p.line)
-				ink = p.text
+				seg.Background(p.card).Shadow(0, 1, 2, 0, ui.RGBA(16, 24, 40, 0.08))
+				ink, weight = p.text, 600
 			} else if seg.Hovered() {
 				ink = p.text
 			}
 			seg.Children(func() {
-				ui.Text(c, text).FontSize(12.5).FontWeight(500).TextColor(ink).SingleLine()
+				ui.Text(c, text).FontSize(12).FontWeight(weight).TextColor(ink).SingleLine()
 				if i < len(counts) {
-					ui.Textf(c, "%d", counts[i]).FontSize(12).FontFeatures("tnum").TextColor(p.muted)
+					ui.Textf(c, "%d", counts[i]).Font(mono).FontSize(11).FontFeatures("tnum").TextColor(p.muted)
 				}
 			})
 		}
 	})
 	return track.Changed()
+}
+
+// badgePill draws a compact rounded status or count pill that truncates
+// cleanly if placed inside a narrow table cell.
+func badgePill(c *ui.Context, text string, fg, bg ui.Color) {
+	ui.Row(c).Height(20).PaddingX(7).Radius(10).Background(bg).AlignItems(ui.Center).MinWidth(0).Shrink(1).Clip().Children(func() {
+		ui.Text(c, text).Font(mono).FontSize(11).FontWeight(600).FontFeatures("tnum").TextColor(fg).SingleLine().MinWidth(0)
+	})
 }
 
 // openLink is a link that opens url: its text in the link color with an

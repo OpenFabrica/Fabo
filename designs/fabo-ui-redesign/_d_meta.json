@@ -1,0 +1,18 @@
+{
+  "type": "design",
+  "designSystems": [],
+  "primaryDesignSystem": null,
+  "assets": {
+    "Fabo Desktop Redesign": {
+      "versions": [
+        {
+          "path": "index.html",
+          "createdAt": "2026-11-28T13:17:52.131Z",
+          "status": "approved"
+        }
+      ]
+    }
+  },
+  "createdAt": "2026-11-28T13:17:52.132Z",
+  "updatedAt": "2026-11-28T13:45:26.668Z"
+}

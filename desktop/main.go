@@ -149,9 +149,11 @@ type desktop struct {
 	volumes    []volume
 	networks   []network
 	usage      map[string]*usage
-	cpuHist    []float32
-	disk       *diskUsage
-	events     []engineEvent
+	cpuHist     []float32
+	disk        *diskUsage
+	diskLoading bool
+	diskAt      time.Time
+	events      []engineEvent
 	builder    builderInfo
 	domains    domainInfo
 	version    versionInfo
@@ -173,7 +175,8 @@ type desktop struct {
 	filter    map[string]int
 	collapsed map[string]bool
 	// picked holds the IDs of the containers ticked for a bulk action.
-	picked map[string]bool
+	picked         map[string]bool
+	containersFlat bool
 	// compose is the Compose file open in a project's Config tab.
 	compose composeEditor
 	// width is the window's width in layout units, as of the last frame;
@@ -187,6 +190,7 @@ type desktop struct {
 	// detailPanel builds the selected row's panel; the page registers it
 	// while it builds and the view places it beside the page.
 	detailPanel func()
+	dockLead    func()
 	detail      detail
 	filePath    map[string]string
 	logFilter   string
@@ -257,6 +261,18 @@ type desktop struct {
 	win              winState
 	closingTerminals []*terminalSession
 	closingLogs      []*liveLogs
+
+	// Command palette (⌘P) state.
+	paletteOpen  bool
+	paletteQuery string
+	paletteAt    int
+
+	// Global collapsible bottom terminal drawer (⌃`) state.
+	drawerOpen   bool
+	drawerSplit  bool
+	drawerHeight float32
+	drawerTabs   []string
+	drawerActive string
 }
 
 // newDesktop makes the window's state with every map ready to use.
@@ -269,7 +285,7 @@ func newDesktop(engine engineClient) *desktop {
 		collapsed: map[string]bool{}, picked: map[string]bool{}, lists: map[string]*ui.ListState{},
 		filePath: map[string]string{}, working: map[string]bool{}, changing: map[string]string{}, menus: map[string]*moreMenuState{}, now: time.Now().Unix(),
 		machineTabs: map[string][]string{}, machineActive: map[string]string{},
-		logsCleared: map[string]time.Time{},
+		logsCleared: map[string]time.Time{}, drawerHeight: 220,
 	}
 }
 
@@ -332,7 +348,7 @@ func main() {
 			Title: "Fabo", Width: 1180, Height: 760, MinWidth: 860, MinHeight: 520,
 			TitleBarStyle: mygo.TitleBarHidden, TitleBarHeight: stripHeight,
 			TrafficLightPosition: &mygo.Point{X: 14, Y: 13},
-			BackgroundColor:      "light-dark(#F4F6F9, #0E1115)", StateKey: "main", Hidden: *hidden,
+			BackgroundColor:      "light-dark(#EFF1F5, #0C0E13)", StateKey: "main", Hidden: *hidden,
 			Content: ui.View(s.view),
 		})
 		s.installTray()
@@ -538,7 +554,6 @@ func (s *desktop) refresh() {
 		s.refreshBuilds()
 	}
 	page := s.page
-	wantDisk := page == overviewPage && s.disk == nil
 	// The containers page shows which containers are shared. The account
 	// is the relay's to answer, so it is read only where its plan matters:
 	// on the Share page and while one of its dialogs is open.
@@ -570,7 +585,6 @@ func (s *desktop) refresh() {
 		resErr := e.get(ctx, "/fabo/resources", &res)
 		now := time.Now().Unix()
 		var events []engineEvent
-		var disk *diskUsage
 		var eventsErr error
 		var shares shareInfo
 		sharesErr := errSkipped
@@ -584,14 +598,8 @@ func (s *desktop) refresh() {
 				billingErr = e.get(ctx, "/fabo/share/account", &billing)
 			}
 		}
-		switch page {
-		case overviewPage:
+		if page == overviewPage {
 			events, eventsErr = e.events(ctx, now)
-			// Measuring the disk boots a sleeping VM, so it is read only
-			// once per visit and only while the VM is already up.
-			if wantDisk && info.awake() {
-				disk, _ = e.diskUsage(ctx)
-			}
 		}
 		return func() {
 			s.refreshing, s.connected, s.problem, s.info, s.now = false, true, "", info, now
@@ -623,9 +631,6 @@ func (s *desktop) refresh() {
 			if eventsErr == nil && page == overviewPage {
 				s.events = events
 			}
-			if disk != nil {
-				s.disk = disk
-			}
 			if sharesErr == nil {
 				if !shares.Account.SignedIn || shares.Account.Login != s.shares.info.Account.Login || shares.Account.Server != s.shares.info.Account.Server {
 					s.shares.billing, s.shares.billingChecked, s.shares.billingURL = shareAccount{}, time.Time{}, ""
@@ -642,6 +647,9 @@ func (s *desktop) refresh() {
 
 			if samples != nil {
 				s.fold(samples)
+			}
+			if s.page == overviewPage {
+				s.refreshDisk(false)
 			}
 		}
 	})
@@ -746,7 +754,9 @@ func (s *desktop) navigate(page string) {
 	s.page, s.search, s.dockMax = page, "", false
 	s.settingsFor = ""
 	if page == overviewPage {
-		s.disk = nil
+		// Keep the previous disk snapshot visible (stale-while-revalidate) and
+		// refresh it asynchronously in the background.
+		s.refreshDisk(true)
 	}
 	// Each visit reads the build history once at once, even from a
 	// sleeping VM; later reads wait for the VM to be awake.
@@ -755,6 +765,30 @@ func (s *desktop) navigate(page string) {
 	}
 	s.refreshing = false
 	s.refresh()
+}
+
+// refreshDisk measures /system/df on its own background request so slow
+// filesystem walks never block the rest of the overview page or blank out the
+// previous reading.
+func (s *desktop) refreshDisk(force bool) {
+	if s.diskLoading || !s.connected || !s.info.awake() {
+		return
+	}
+	if !force && s.disk != nil && time.Since(s.diskAt) < 15*time.Second {
+		return
+	}
+	s.diskLoading = true
+	e := s.engine
+	s.run(30*time.Second, func(ctx context.Context) func() {
+		disk, err := e.diskUsage(ctx)
+		return func() {
+			s.diskLoading = false
+			if err == nil && disk != nil {
+				s.disk = disk
+				s.diskAt = time.Now()
+			}
+		}
+	})
 }
 
 // selectRow opens the dock on a row of the current page; "" closes it.

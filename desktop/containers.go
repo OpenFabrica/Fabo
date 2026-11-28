@@ -10,12 +10,11 @@ import (
 
 var containerBuckets = []string{"", "running", "stopped", "failed"}
 
-// containerOptional are the columns left out of a narrow table: ports, the
-// CPU sparkline, memory and the creation time. The panel shows all of them
-// for the selected container. A tight table leaves out containerTight,
-// state and CPU as well.
+// containerOptional are the columns left out of a narrow table: ports, CPU,
+// the CPU sparkline, memory and the creation time. The panel shows all of
+// them for the selected container. A tight table leaves out status as well.
 var (
-	containerOptional = []int{2, 4, 5, 6}
+	containerOptional = []int{2, 3, 4, 5, 6}
 	containerTight    = []int{1, 2, 3, 4, 5, 6}
 )
 
@@ -23,7 +22,7 @@ var (
 // carries the image too, on a second line.
 func containerColumns() []column {
 	return []column{
-		{tr("名称", "Name"), 0, 1, false}, {tr("状态", "Status"), 150, 0, false},
+		{tr("名称 / 镜像", "Name / Image"), 0, 1, false}, {tr("状态", "Status"), 122, 0, false},
 		{tr("端口", "Ports"), 104, 0, false}, {"CPU", 52, 0, true}, {"", 58, 0, false},
 		{tr("内存", "Memory"), 64, 0, true}, {tr("创建", "Created"), 76, 0, false},
 	}
@@ -165,6 +164,55 @@ func (s *desktop) pickTile(c *ui.Context, p palette, name string, list []contain
 	})
 }
 
+// containersHeadActions renders the Containers page's top-right actions in the
+// page header: Remove stopped, Import and Run container.
+func (s *desktop) containersHeadActions(c *ui.Context, p palette) {
+	var dead []container
+	for _, x := range s.containers {
+		if x.bucket() != "running" {
+			dead = append(dead, x)
+		}
+	}
+	ui.Box(c).Grow(1)
+	wide := s.listWidth()
+	if len(dead) > 0 && wide >= 560 && button(c.Key("prune"), p, fmt.Sprintf(tr("清理已停止 %d", "Remove stopped %d"), len(dead)), "", ghostButton, false) {
+		s.pending = &confirmation{
+			title: fmt.Sprintf(tr("清理 %d 个已停止的容器？", "Remove %d stopped containers?"), len(dead)), ok: tr("清理", "Remove"),
+			run: func() {
+				s.do("prune", engineAction{"POST", "/containers/prune", nil}, tr("已清理已停止的容器", "Stopped containers removed"))
+			},
+		}
+	}
+	importing := s.working["unpack"]
+	importLabel := tr("导入", "Import")
+	if importing {
+		importLabel = tr("导入中…", "Importing…")
+	}
+	if s.host != nil {
+		// Windows' fabo command cannot unpack (canPack): no button at all.
+	} else if wide >= 460 {
+		if button(c.Key("unpack"), p, importLabel, "import", plainButton, importing || !s.canPack()) {
+			s.unpack()
+		}
+	} else if wide >= 360 && iconButton(c.Key("unpack"), p, "import", tr("导入容器包", "Import a package"), importing || !s.canPack()).Clicked() {
+		s.unpack()
+	}
+	run := tr("运行容器", "Run container")
+	if wide < 380 {
+		b := ui.ButtonBase(c.Key("run")).Label(run).Tooltip(run).Size(32, 32).Shrink(0).Radius(8).Center().
+			Cursor(ui.CursorPointer).Background(p.accent)
+		if b.Hovered() {
+			b.Background(p.accent.Mix(p.text, 0.1))
+		}
+		b.Children(func() { ui.Icon(c, icons["plus"]).Size(16, 16).TextColor(p.onAccent) })
+		if b.Clicked() {
+			s.form = form{kind: "run"}
+		}
+	} else if button(c.Key("run"), p, run, "plus", primaryButton, false) {
+		s.form = form{kind: "run"}
+	}
+}
+
 // containersView is the containers page: filters, or the actions on the
 // picked containers, the grouped table, and the selected row's panel.
 func (s *desktop) containersView(c *ui.Context, p palette) {
@@ -172,14 +220,11 @@ func (s *desktop) containersView(c *ui.Context, p palette) {
 	filter := containerBuckets[s.filter[containersPage]]
 	counts := map[string]int{}
 	exists := map[string]bool{}
-	var shown, dead []container
+	var shown []container
 	for _, x := range s.containers {
 		exists[x.ID] = true
 		counts[x.bucket()]++
-		if x.bucket() != "running" {
-			dead = append(dead, x)
-		}
-		if (filter == "" || x.bucket() == filter) && strings.Contains(strings.ToLower(x.Name+" "+x.Image+" "+x.Project), query) {
+		if (filter == "" || x.bucket() == filter) && strings.Contains(strings.ToLower(x.Name+" "+x.Image+" "+x.Project+" "+x.Domain), query) {
 			shown = append(shown, x)
 		}
 	}
@@ -193,29 +238,37 @@ func (s *desktop) containersView(c *ui.Context, p palette) {
 			delete(s.picked, id)
 		}
 	}
-	// Flatten into list rows. A project's heading comes where its first
-	// member is, followed by its members unless the project is folded.
-	var rows []containerRow
-	heading := map[string]int{}
-	for _, x := range shown {
-		if x.Project == "" {
-			rows = append(rows, containerRow{c: x})
-			continue
+	// Flatten into list rows. In Compose-grouped mode a project's heading comes
+	// where its first member is, followed by its members unless folded.
+	var flat []containerRow
+	if s.containersFlat {
+		flat = make([]containerRow, 0, len(shown))
+		for _, x := range shown {
+			flat = append(flat, containerRow{c: x})
 		}
-		at, ok := heading[x.Project]
-		if !ok {
-			at = len(rows)
-			heading[x.Project] = at
-			rows = append(rows, containerRow{project: x.Project})
+	} else {
+		var rows []containerRow
+		heading := map[string]int{}
+		for _, x := range shown {
+			if x.Project == "" {
+				rows = append(rows, containerRow{c: x})
+				continue
+			}
+			at, ok := heading[x.Project]
+			if !ok {
+				at = len(rows)
+				heading[x.Project] = at
+				rows = append(rows, containerRow{project: x.Project})
+			}
+			rows[at].members = append(rows[at].members, x)
 		}
-		rows[at].members = append(rows[at].members, x)
-	}
-	flat := make([]containerRow, 0, len(shown)+len(heading))
-	for _, r := range rows {
-		flat = append(flat, r)
-		if r.project != "" && !s.collapsed[r.project] {
-			for i, m := range r.members {
-				flat = append(flat, containerRow{c: m, last: i == len(r.members)-1})
+		flat = make([]containerRow, 0, len(shown)+len(heading))
+		for _, r := range rows {
+			flat = append(flat, r)
+			if r.project != "" && !s.collapsed[r.project] {
+				for i, m := range r.members {
+					flat = append(flat, containerRow{c: m, last: i == len(r.members)-1})
+				}
 			}
 		}
 	}
@@ -232,48 +285,17 @@ func (s *desktop) containersView(c *ui.Context, p palette) {
 			s.filter[containersPage] = at
 			s.list(containersPage).ScrollTo(0, ui.Start)
 		}
+		if s.listWidth() >= 510 {
+			mode := 0
+			if s.containersFlat {
+				mode = 1
+			}
+			if filters(c.Key("group-mode"), p, tr("分组方式", "Grouping"), &mode, []string{tr("按 Compose 分组", "Group by Compose"), tr("平铺", "Flat")}, nil) {
+				s.containersFlat = mode == 1
+				s.list(containersPage).ScrollTo(0, ui.Start)
+			}
+		}
 		ui.Box(c).Grow(1)
-		// The filters take about 290, Remove stopped about 110, Import about
-		// 90 and Run container about 120; a narrower table drops the first
-		// button, then keeps only the icons of the others, then drops Import
-		// (closing the panel brings it back).
-		wide := s.listWidth()
-		if len(dead) > 0 && wide >= 720 && button(c.Key("prune"), p, fmt.Sprintf(tr("清理已停止 %d", "Remove stopped %d"), len(dead)), "", ghostButton, false) {
-			s.pending = &confirmation{
-				title: fmt.Sprintf(tr("清理 %d 个已停止的容器？", "Remove %d stopped containers?"), len(dead)), ok: tr("清理", "Remove"),
-				run: func() {
-					s.do("prune", engineAction{"POST", "/containers/prune", nil}, tr("已清理已停止的容器", "Stopped containers removed"))
-				},
-			}
-		}
-		importing := s.working["unpack"]
-		importLabel := tr("导入", "Import")
-		if importing {
-			importLabel = tr("导入中…", "Importing…")
-		}
-		if s.host != nil {
-			// Windows' fabo command cannot unpack (canPack): no button at all.
-		} else if wide >= 680 {
-			if button(c.Key("unpack"), p, importLabel, "import", plainButton, importing || !s.canPack()) {
-				s.unpack()
-			}
-		} else if wide >= 420 && iconButton(c.Key("unpack"), p, "import", tr("导入容器包", "Import a package"), importing || !s.canPack()).Clicked() {
-			s.unpack()
-		}
-		run := tr("运行容器", "Run container")
-		if wide < 530 {
-			b := ui.ButtonBase(c.Key("run")).Label(run).Tooltip(run).Size(32, 32).Shrink(0).Radius(8).Center().
-				Cursor(ui.CursorPointer).Background(p.accent)
-			if b.Hovered() {
-				b.Background(p.accent.Mix(p.text, 0.1))
-			}
-			b.Children(func() { ui.Icon(c, icons["plus"]).Size(16, 16).TextColor(p.onAccent) })
-			if b.Clicked() {
-				s.form = form{kind: "run"}
-			}
-		} else if button(c.Key("run"), p, run, "plus", primaryButton, false) {
-			s.form = form{kind: "run"}
-		}
 	})
 	if !s.dockMax {
 		optional := containerOptional
@@ -428,9 +450,9 @@ func treeGuide(c *ui.Context, p palette, last bool) {
 	})
 }
 
-// projectRow is the heading of a Compose project. Its tile turns into the
-// checkbox that picks the members shown, the arrow folds them, and the rest opens the project's
-// panel; the buttons act on all of its members.
+// projectRow is the compact single-line heading of a Compose project. Its icon
+// turns into a checkbox on hover or while picking, the arrow folds members,
+// clicking opens the project's panel, and the right buttons act on all members.
 func (s *desktop) projectRow(c *ui.Context, p palette, row containerRow) {
 	key := projectKey(row.project)
 	running, stopped := 0, 0
@@ -441,14 +463,14 @@ func (s *desktop) projectRow(c *ui.Context, p palette, row containerRow) {
 			stopped++
 		}
 	}
-	line := ui.Row(c).FillWidth().Height(s.rowHeight()).Shrink(0).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(p.line)
+	line := ui.Row(c).FillWidth().Height(38).Shrink(0).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(p.line)
 	switch {
 	case s.selected[containersPage] == key:
 		line.Background(p.accent.Alpha(0.08))
 	case line.Hovered():
 		line.Background(p.hover)
 	default:
-		line.Background(p.hover.Mix(p.panel, 0.4))
+		line.Background(p.subPanel)
 	}
 	hovered := line.Hovered()
 	line.Children(func() {
@@ -462,20 +484,25 @@ func (s *desktop) projectRow(c *ui.Context, p palette, row containerRow) {
 			if fold.Hovered() {
 				ink = p.text
 			}
-			ui.Icon(c, icons[arrow]).Size(14, 14).TextColor(ink)
+			ui.Icon(c, icons[arrow]).Size(13, 13).TextColor(ink)
 		})
 		if fold.Clicked() {
 			s.collapsed[row.project] = !s.collapsed[row.project]
 		}
 		open := clickable(c.Key("open")).Label(tr("查看 ", "Details for ") + row.project).Grow(1).Width(0).MinWidth(0).FillHeight().
-			Gap(10).AlignItems(ui.Center).Justify(ui.Start)
+			Gap(8).AlignItems(ui.Center).Justify(ui.Start)
 		open.Children(func() {
-			s.pickTile(c, p, row.project, row.members, hovered, func() { imageTile(c, p, "", "layers") })
-			ui.Column(c).Grow(1).Width(0).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, row.project).FontSize(13).FontWeight(600).TextColor(p.text).SingleLine()
-				ui.Text(c, fmt.Sprintf(tr("Compose · %d/%d 运行中", "Compose · %d/%d running"), running, len(row.members))).
-					FontSize(12).FontFeatures("tnum").TextColor(p.muted).SingleLine()
-			})
+			if hovered || len(s.picked) > 0 {
+				ui.Box(c).Size(20, 20).Shrink(0).Center().Children(func() {
+					if checkbox(c.Key("pick"), p, tr("选择 ", "Select ")+row.project, s.pickState(row.members)) {
+						s.togglePicked(row.members)
+					}
+				})
+			} else {
+				ui.Icon(c, icons["layers"]).Size(15, 15).Shrink(0).TextColor(p.accent)
+			}
+			ui.Text(c, row.project).FontSize(13).FontWeight(600).TextColor(p.text).SingleLine().Shrink(1).MinWidth(0)
+			badgePill(c, fmt.Sprintf(tr("Compose · %d/%d 运行中", "Compose · %d/%d running"), running, len(row.members)), p.muted, p.soft)
 		})
 		if open.Clicked() {
 			s.selectRow(key)
@@ -506,8 +533,8 @@ func (s *desktop) projectRow(c *ui.Context, p palette, row containerRow) {
 }
 
 // containerRow is one container of the table: its tile, which turns into
-// its checkbox, then its name and image, hung under its project when it
-// has one.
+// its checkbox, then its name, inline local domain pill and mono image, hung
+// under its project when grouped.
 func (s *desktop) containerRow(c *ui.Context, p palette, row containerRow) {
 	x := row.c
 	cols := containerColumns()
@@ -518,10 +545,12 @@ func (s *desktop) containerRow(c *ui.Context, p palette, row containerRow) {
 		// The name keeps room for its tile and a few letters however
 		// narrow the table gets.
 		cell(c, cols[0].width, cols[0].grow).FillHeight().MinWidth(150).Gap(10).Children(func() {
-			if x.Project != "" {
-				treeGuide(c, p, row.last)
-			} else {
-				ui.Box(c).Width(treeWidth).Shrink(0)
+			if !s.containersFlat {
+				if x.Project != "" {
+					treeGuide(c, p, row.last)
+				} else {
+					ui.Box(c).Width(treeWidth).Shrink(0)
+				}
 			}
 			ui.Box(c).Shrink(0).Children(func() {
 				s.pickTile(c, p, x.Name, []container{x}, s.rowHovered, func() { imageTile(c, p, x.Image, "box") })
@@ -531,39 +560,59 @@ func (s *desktop) containerRow(c *ui.Context, p palette, row containerRow) {
 				})
 			})
 			ui.Column(c).Grow(1).Width(0).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, x.Name).FontSize(13).FontWeight(500).TextColor(p.text).SingleLine()
-				// A container that answers at a local address shows it
-				// where the image is, as Kiri does.
-				if addr := s.localURL(x); addr != "" {
-					// The address opens itself; a button inside the row's
-					// takes its own clicks, so the row is not chosen.
-					if openLink(c.Key("address"), p, "link", strings.TrimPrefix(strings.TrimPrefix(addr, "https://"), "http://"), addr) {
-						c.OpenURL(addr)
+				ui.Row(c).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
+					showDomain := s.listWidth() >= 600
+					addr := ""
+					if showDomain {
+						addr = s.localURL(x)
 					}
-				} else {
-					label(c, x.Image, p.muted)
-				}
+					nameText := ui.Text(c, x.Name).FontSize(13).FontWeight(600).TextColor(p.text).SingleLine()
+					if addr != "" {
+						nameText.Shrink(0)
+					} else {
+						nameText.Shrink(1).MinWidth(0)
+					}
+					if addr != "" {
+						host := strings.TrimPrefix(strings.TrimPrefix(addr, "https://"), "http://")
+						link := clickable(c.Key("address")).Label(fmt.Sprintf(tr("打开 %s", "Open %s"), addr)).Tooltip(addr).
+							Height(19).PaddingX(6).Radius(4).Background(p.accent.Alpha(0.10)).AlignItems(ui.Center).MinWidth(0).Shrink(1)
+						link.Children(func() {
+							t := ui.Text(c, host).Font(mono).FontSize(10.5).FontWeight(500).TextColor(p.accent).SingleLine()
+							if link.Hovered() {
+								t.Underline()
+							}
+						})
+						if link.Clicked() {
+							c.OpenURL(addr)
+						}
+					}
+				})
+				ui.Text(c, x.Image).Font(mono).FontSize(11.5).TextColor(p.muted).SingleLine()
 			})
 		})
 		if tight {
 			return
 		}
-		cell(c, cols[1].width, 0).Children(func() { s.containerStatus(c, p, x) })
-		if !narrow {
-			cell(c, cols[2].width, 0).Children(func() {
-				if len(x.Ports) == 0 {
-					return
-				}
-				// The first published port opens on localhost, as Kiri's does.
-				local := fmt.Sprintf("http://localhost:%d", x.Ports[0].Public)
-				if openLink(c.Key("port"), p, "", fmt.Sprintf("%d→%d", x.Ports[0].Public, x.Ports[0].Private), local) {
-					c.OpenURL(local)
-				}
-				if len(x.Ports) > 1 {
-					label(c, fmt.Sprintf(" +%d", len(x.Ports)-1), p.muted).Shrink(0)
-				}
-			})
+		cell(c, cols[1].width, 0).Gap(7).Children(func() {
+			s.containerDot(c, p, x)
+			s.containerStatus(c, p, x)
+		})
+		if narrow {
+			return
 		}
+		cell(c, cols[2].width, 0).Children(func() {
+			if len(x.Ports) == 0 {
+				return
+			}
+			// The first published port opens on localhost, as Kiri's does.
+			local := fmt.Sprintf("http://localhost:%d", x.Ports[0].Public)
+			if openLink(c.Key("port"), p, "", fmt.Sprintf("%d→%d", x.Ports[0].Public, x.Ports[0].Private), local) {
+				c.OpenURL(local)
+			}
+			if len(x.Ports) > 1 {
+				label(c, fmt.Sprintf(" +%d", len(x.Ports)-1), p.muted).Shrink(0)
+			}
+		})
 		cell(c, cols[3].width, 0).Children(func() {
 			if live {
 				number(c, fmt.Sprintf("%.1f%%", u.cpu), p.text)
@@ -571,9 +620,6 @@ func (s *desktop) containerRow(c *ui.Context, p palette, row containerRow) {
 				number(c, "—", p.muted)
 			}
 		})
-		if narrow {
-			return
-		}
 		if live {
 			spark(c, p, u.hist, cols[4].width)
 		} else {
@@ -603,6 +649,7 @@ func (s *desktop) containerRow(c *ui.Context, p palette, row containerRow) {
 		entries = append(entries,
 			menuEntry{label: tr("日志", "Logs"), run: show(1)},
 			menuEntry{label: tr("终端", "Terminal"), run: show(2)},
+			menuEntry{label: tr("底部终端", "Bottom terminal"), disabled: x.bucket() != "running", run: func() { s.openContainerInDrawer(x) }},
 			menuEntry{label: tr("文件", "Files"), run: show(3)})
 		if s.launcherPath != "" && s.host == nil {
 			entries = append(entries, menuEntry{label: tr("调试终端", "Debug Shell"), disabled: x.bucket() != "running", run: func() { s.openDebugShell(x) }})
@@ -632,14 +679,16 @@ func (s *desktop) containerDock(c *ui.Context, p palette, x container) {
 		s.loadDetail(key)
 	}
 	tabs := []string{tr("信息", "Info"), tr("日志", "Logs"), tr("终端", "Terminal"), tr("文件", "Files"), tr("设置", "Container settings")}
+	s.dockLead = func() { s.containerDot(c, p, x) }
 	s.dock(c, p, x.Name, func() {
 		s.containerStatus(c, p, x).Shrink(0)
 		if addr := s.localURL(x); addr != "" {
-			link := clickable(c.Key("address")).Label(fmt.Sprintf(tr("打开 %s", "Open %s"), addr)).Tooltip(addr).Height(22).PaddingX(7).Gap(4).
-				Radius(6).AlignItems(ui.Center).MinWidth(0).Shrink(1).Background(p.accent.Alpha(0.1))
+			link := clickable(c.Key("address")).Label(fmt.Sprintf(tr("打开 %s", "Open %s"), addr)).Tooltip(addr).Height(20).PaddingX(7).Gap(4).
+				Radius(5).AlignItems(ui.Center).MinWidth(0).Shrink(1).Background(p.accent.Alpha(0.10))
 			link.Children(func() {
 				ui.Icon(c, icons["link"]).Size(11, 11).Shrink(0).TextColor(p.accent)
-				label(c, strings.TrimPrefix(strings.TrimPrefix(addr, "https://"), "http://"), p.accent)
+				ui.Text(c, strings.TrimPrefix(strings.TrimPrefix(addr, "https://"), "http://")).
+					Font(mono).FontSize(11).FontWeight(500).TextColor(p.accent).SingleLine()
 			})
 			if link.Clicked() {
 				c.OpenURL(addr)
@@ -693,7 +742,13 @@ func (s *desktop) containerDock(c *ui.Context, p palette, x container) {
 			s.menuButton(c.Key("debug-ports"), p, "debug-ports-"+x.ID, "pulse", p.muted, tr("调试端口", "Debug a port"), entries)
 		}
 		s.shareControl(c, p, "share-dock", x)
+		if x.State == "running" {
+			if iconButton(c.Key("dock-drawer-term"), p, "panel-bottom", tr("底部终端", "Bottom terminal"), false).Clicked() {
+				s.openContainerInDrawer(x)
+			}
+		}
 		s.containerActions(c, p, x)
+		ui.Box(c).Grow(1)
 		if iconButton(c.Key("delete"), p, "trash", tr("删除 ", "Delete ")+x.Name, s.working[x.ID]).Clicked() {
 			s.removeContainer(x)
 		}
@@ -732,7 +787,7 @@ func (s *desktop) usageCards(c *ui.Context, p palette, x container) {
 		return
 	}
 	card := func(key, title, figure string, body func()) {
-		ui.Column(c.Key(key)).Grow(1).Width(0).MinWidth(0).Padding(12).Gap(10).Radius(10).Background(p.hover).Children(func() {
+		ui.Column(c.Key(key)).Grow(1).Width(0).MinWidth(0).Padding(12).Gap(10).Radius(8).Background(p.card).Border(1, p.line).Children(func() {
 			ui.Row(c).FillWidth().Children(func() {
 				ui.Text(c, title).FontSize(12).TextColor(p.muted).Grow(1)
 				ui.Text(c, figure).Font(mono).FontSize(12).FontFeatures("tnum").TextColor(p.text)

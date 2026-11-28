@@ -282,7 +282,15 @@ func (s *desktop) kubernetesView(c *ui.Context, p palette) {
 		cols[2].title = tr("类型", "Type")
 		cols[3] = column{"Cluster IP", 145, 0, false}
 	}
-	tableHeader(c, p, cols, 0, nil)
+	narrow, tight := s.narrow(), s.tight()
+	var hidden []int
+	switch {
+	case tight:
+		hidden = []int{1, 2, 3}
+	case narrow:
+		hidden = []int{1, 3}
+	}
+	tableHeader(c, p, narrowColumns(cols, len(hidden) > 0, hidden...), 0, nil)
 	if !s.dockMax {
 		ui.Scroll(c.Key("k8s-items")).FillWidth().Grow(1).MinHeight(0).Children(func() {
 			for _, o := range s.kube.items {
@@ -295,21 +303,27 @@ func (s *desktop) kubernetesView(c *ui.Context, p palette) {
 				}
 				s.tableRow(c.Key(o.key()), p, o.key(), o.Metadata.Name, 0, nil, func() {
 					cell(c, 0, 1).Children(func() { label(c, o.Metadata.Name, p.text) })
-					cell(c, 150, 0).Children(func() { label(c, o.Metadata.Namespace, p.muted) })
-					cell(c, 180, 0).Children(func() {
-						if kind == "Pod" {
-							label(c, o.status(), p.text)
-						} else {
-							label(c, o.Spec.Type, p.text)
-						}
-					})
-					cell(c, cols[3].width, 0).Children(func() {
-						if kind == "Pod" {
-							label(c, o.readiness(), p.muted)
-						} else {
-							label(c, o.Spec.ClusterIP, p.muted)
-						}
-					})
+					if !narrow {
+						cell(c, 150, 0).Children(func() { label(c, o.Metadata.Namespace, p.muted) })
+					}
+					if !tight {
+						cell(c, 180, 0).Children(func() {
+							if kind == "Pod" {
+								label(c, o.status(), p.text)
+							} else {
+								label(c, o.Spec.Type, p.text)
+							}
+						})
+					}
+					if !narrow {
+						cell(c, cols[3].width, 0).Children(func() {
+							if kind == "Pod" {
+								label(c, o.readiness(), p.muted)
+							} else {
+								label(c, o.Spec.ClusterIP, p.muted)
+							}
+						})
+					}
 				}, func() {})
 			}
 		})

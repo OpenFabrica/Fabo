@@ -67,6 +67,19 @@ func (s *desktop) statusBar(c *ui.Context, p palette) {
 		if statusButton(c.Key("status-feedback"), p, p.muted, tr("反馈", "Feedback")).Tooltip(tr("GitHub 反馈", "Feedback on GitHub")).Clicked() {
 			c.OpenURL(issuesURL)
 		}
+		drawerInk := p.muted
+		if s.drawerOpen {
+			drawerInk = p.accent
+		}
+		drawerToggle := clickable(c.Key("status-drawer")).Label(tr("底部终端", "Bottom terminal")).
+			Tooltip(tr("底部终端", "Bottom terminal") + " (⌃`)").Size(22, 22).Radius(5).Center()
+		if drawerToggle.Hovered() || s.drawerOpen {
+			drawerToggle.Background(p.raised)
+		}
+		drawerToggle.Children(func() { ui.Icon(c, icons["panel-bottom"]).Size(13, 13).TextColor(drawerInk) })
+		if drawerToggle.Clicked() {
+			s.toggleDrawer()
+		}
 	})
 }
 

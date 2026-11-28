@@ -186,9 +186,12 @@ func projectFolder(pr composeProject) (string, bool) {
 func (s *desktop) projectDock(c *ui.Context, p palette, name string, members []container) {
 	pr := readProject(name, members)
 	join := func(list []string) string { return strings.Join(list, ", ") }
-	tabs := []string{tr("信息", "Info"), tr("配置", "Config"), fmt.Sprintf(tr("容器 %d", "Containers %d"), len(members))}
+	tabs := []string{tr("信息", "Info"), tr("配置", "Config"), fmt.Sprintf(tr("容器 %d", "Containers %d"), len(members)), tr("拓扑", "Topology")}
+	s.dockLead = func() { ui.Icon(c, icons["layers"]).Size(15, 15).Shrink(0).TextColor(p.accent) }
 	s.dock(c, p, name, func() {
-		ui.Text(c, "Compose").FontSize(11).TextColor(p.sub).Padding(1, 7).Radius(10).Background(p.soft).Shrink(0)
+		badgePill(c, "Compose", p.accent, p.accent.Alpha(0.14))
+		ui.Text(c, fmt.Sprintf(tr("%d/%d 运行中", "%d/%d running"), pr.running, len(members))).
+			Font(mono).FontSize(11.5).FontFeatures("tnum").TextColor(p.muted).SingleLine()
 	}, tabs, func() {
 		each := func(running bool, act func(container)) {
 			for _, x := range members {
@@ -219,6 +222,7 @@ func (s *desktop) projectDock(c *ui.Context, p palette, name string, members []c
 		if s.canPack() && iconButton(c.Key("pack-project"), p, "archive", tr("打包项目", "Pack the project"), s.working["pack"]).Clicked() {
 			s.pack(nil, name, name)
 		}
+		ui.Box(c).Grow(1)
 		if iconButton(c.Key("delete-all"), p, "trash", tr("删除项目的全部容器", "Delete the project's containers"), false).Clicked() {
 			s.removeContainers(members, fmt.Sprintf(tr("删除 %s 的 %d 个容器？", "Delete the %[2]d containers of %[1]s?"), name, len(members)))
 		}
@@ -228,6 +232,8 @@ func (s *desktop) projectDock(c *ui.Context, p palette, name string, members []c
 			s.composeConfigTab(c, p, pr)
 		case 2:
 			s.users(c, p, members)
+		case 3:
+			s.composeTopologyTab(c, p, pr)
 		default:
 			keyValues(c, p, compact([]field{
 				{tr("状态", "State"), fmt.Sprintf(tr("%d/%d 运行中", "%d/%d running"), pr.running, len(members))},
@@ -242,6 +248,51 @@ func (s *desktop) projectDock(c *ui.Context, p palette, name string, members []c
 				{tr("创建", "Created"), strings.TrimPrefix(since(s.now, pr.created), "—")},
 			}))
 		}
+	})
+}
+
+// composeTopologyTab visualizes the Compose project's services, their live
+// states, IPs and published ports as clickable cards connected in order.
+func (s *desktop) composeTopologyTab(c *ui.Context, p palette, pr composeProject) {
+	ui.Scroll(c.Key("compose-topo")).Fill().Grow(1).MinHeight(0).Children(func() {
+		ui.Column(c).FillWidth().Padding(14, 16).Gap(10).Children(func() {
+			ui.Column(c.Key("topo-card")).FillWidth().Padding(14).Gap(10).Radius(10).Background(p.card).Border(1, p.line).Children(func() {
+				ui.Text(c, tr("拓扑", "Topology")).FontSize(12).FontWeight(600).TextColor(p.sub)
+				for i, m := range pr.members {
+					x := m
+					node := clickable(c.Key("topo-"+x.ID)).Label(tr("打开 ", "Open ")+x.Name).FillWidth().
+						Padding(10, 12).Gap(10).Radius(8).Background(p.subPanel).Border(1, p.line).AlignItems(ui.Center).Justify(ui.Start)
+					if node.Hovered() {
+						node.Border(1, p.accent)
+					}
+					node.Children(func() {
+						dot(c, p, x.bucket())
+						ui.Column(c).Grow(1).Width(0).MinWidth(0).Gap(2).Children(func() {
+							title := x.Service
+							if title == "" {
+								title = x.Name
+							}
+							ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(p.text).SingleLine()
+							ui.Text(c, x.Image).Font(mono).FontSize(11).TextColor(p.muted).SingleLine()
+						})
+						if len(x.Ports) > 0 {
+							badgePill(c, fmt.Sprintf(":%d", x.Ports[0].Public), p.accent, p.accent.Alpha(0.14))
+						}
+						if len(x.Networks) > 0 && x.Networks[0].IP != "" {
+							ui.Text(c, x.Networks[0].IP).Font(mono).FontSize(11).TextColor(p.muted).Shrink(0)
+						}
+					})
+					if node.Clicked() {
+						s.selectRow(x.ID)
+					}
+					if i < len(pr.members)-1 {
+						ui.Row(c).FillWidth().Justify(ui.Center).Children(func() {
+							ui.Icon(c, icons["down"]).Size(13, 13).TextColor(p.muted)
+						})
+					}
+				}
+			})
+		})
 	})
 }
 
