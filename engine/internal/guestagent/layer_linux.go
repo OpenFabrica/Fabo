@@ -13,7 +13,9 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/klauspost/compress/zstd"
@@ -22,13 +24,80 @@ import (
 	"github.com/OpenFabrica/Fabo/engine/internal/guestwire"
 )
 
-type LayerStore struct{ dir string }
+type LayerStore struct {
+	dir   string
+	mu    sync.Mutex
+	sizes map[string]uint64
+}
 
 func OpenLayers(dir string) (*LayerStore, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}
-	return &LayerStore{dir}, nil
+	return &LayerStore{dir: dir, sizes: make(map[string]uint64)}, nil
+}
+
+func (s *LayerStore) sizeFile(digest string) string {
+	return filepath.Join(s.dir, digest+".size")
+}
+
+// cachedSize returns the previously measured allocated size of an immutable
+// unpacked layer, checking memory first and then the on-disk sidecar file.
+func (s *LayerStore) cachedSize(digest string) (uint64, bool) {
+	s.mu.Lock()
+	if s.sizes != nil {
+		if size, ok := s.sizes[digest]; ok {
+			s.mu.Unlock()
+			return size, true
+		}
+	}
+	s.mu.Unlock()
+
+	data, err := os.ReadFile(s.sizeFile(digest))
+	if err != nil {
+		return 0, false
+	}
+	size, err := strconv.ParseUint(strings.TrimSpace(string(data)), 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	s.mu.Lock()
+	if s.sizes == nil {
+		s.sizes = make(map[string]uint64)
+	}
+	s.sizes[digest] = size
+	s.mu.Unlock()
+	return size, true
+}
+
+// storeSize records the measured allocated size of a completed layer in memory
+// and atomically persists it beside the layer so future scans and VM restarts
+// avoid re-walking immutable layer trees.
+func (s *LayerStore) storeSize(digest string, size uint64) {
+	s.mu.Lock()
+	if s.sizes == nil {
+		s.sizes = make(map[string]uint64)
+	}
+	s.sizes[digest] = size
+	s.mu.Unlock()
+
+	tmp, err := os.CreateTemp(s.dir, ".size-*")
+	if err != nil {
+		return
+	}
+	name := tmp.Name()
+	_, wErr := tmp.WriteString(strconv.FormatUint(size, 10))
+	cErr := tmp.Close()
+	if wErr != nil || cErr != nil || os.Rename(name, s.sizeFile(digest)) != nil {
+		_ = os.Remove(name)
+	}
+}
+
+func (s *LayerStore) forgetSize(digest string) {
+	s.mu.Lock()
+	delete(s.sizes, digest)
+	s.mu.Unlock()
+	_ = os.Remove(s.sizeFile(digest))
 }
 
 func layerDigest(raw string) (string, error) {

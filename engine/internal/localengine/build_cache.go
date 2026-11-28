@@ -31,7 +31,8 @@ func (e *Engine) pruneBuildHTTP(w http.ResponseWriter, r *http.Request) {
 	defer release()
 	c, err := e.readyBuilder(r.Context(), false)
 	if errors.Is(err, errMissing) {
-		writeJSON(w, http.StatusOK, result)
+		e.invalidateDiskUsage()
+	writeJSON(w, http.StatusOK, result)
 		return
 	}
 	if err != nil {
@@ -65,6 +66,7 @@ func (e *Engine) pruneBuildHTTP(w http.ResponseWriter, r *http.Request) {
 		result.CachesDeleted = append(result.CachesDeleted, record.ID)
 		result.SpaceReclaimed += record.Size
 	}
+	e.invalidateDiskUsage()
 	writeJSON(w, http.StatusOK, result)
 }
 

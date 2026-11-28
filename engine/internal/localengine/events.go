@@ -63,6 +63,9 @@ func (e *Engine) emitEvent(kind, action, id string, labels, attributes map[strin
 	if kind == "container" {
 		event.Status, event.ID, event.From = action, id, fields["image"]
 	}
+	if kind == "container" || kind == "image" || kind == "volume" {
+		e.invalidateDiskUsage()
+	}
 	e.eventBus().publish(event)
 }
 

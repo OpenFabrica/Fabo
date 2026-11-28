@@ -22,7 +22,13 @@ func (s *LayerStore) prune(retained []string) error {
 		return err
 	}
 	for _, entry := range entries {
-		name, marker := strings.CutSuffix(entry.Name(), ".done")
+		name := entry.Name()
+		marker := false
+		if base, ok := strings.CutSuffix(name, ".done"); ok {
+			name, marker = base, true
+		} else if base, ok := strings.CutSuffix(name, ".size"); ok {
+			name, marker = base, true
+		}
 		digest, err := layerDigest(name)
 		if err != nil || name != digest || keep[digest] {
 			continue
@@ -33,6 +39,7 @@ func (s *LayerStore) prune(retained []string) error {
 			}
 			continue
 		}
+		s.forgetSize(digest)
 		if err := os.Remove(filepath.Join(s.dir, digest+".done")); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}

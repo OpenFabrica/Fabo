@@ -127,6 +127,7 @@ type Engine struct {
 	memoryPressure func()
 	volumeRemovals    map[string]bool
 	volumeCleanups    int
+	diskCache         diskUsageCache
 	// damaged names the state files this engine could not load (set aside
 	// as *.corrupt-* or left unreadable in place). While it is not empty,
 	// the containers and images in memory may not be all there are, so

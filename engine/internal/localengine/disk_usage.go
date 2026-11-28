@@ -15,11 +15,91 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/OpenFabrica/Fabo/engine/internal/diskusage"
 	"github.com/OpenFabrica/Fabo/engine/internal/hostagent"
 )
+
+const defaultDiskUsageTTL = 15 * time.Second
+
+type diskUsageFlight struct {
+	done  chan struct{}
+	gen   uint64
+	value diskUsage
+	err   error
+}
+
+type diskUsageCache struct {
+	mu         sync.Mutex
+	valid      bool
+	gen        uint64
+	measuredAt time.Time
+	value      diskUsage
+	inFlight   *diskUsageFlight
+	ttl        time.Duration
+	// measure overrides Engine.measureDiskUsage in tests when set.
+	measure func(context.Context) (diskUsage, error)
+}
+
+func (e *Engine) invalidateDiskUsage() {
+	e.diskCache.mu.Lock()
+	e.diskCache.valid = false
+	e.diskCache.gen++
+	e.diskCache.mu.Unlock()
+}
+
+func (e *Engine) cachedDiskUsage(ctx context.Context) (diskUsage, error) {
+	ttl := e.diskCache.ttl
+	if ttl <= 0 {
+		ttl = defaultDiskUsageTTL
+	}
+	e.diskCache.mu.Lock()
+	if e.diskCache.valid && time.Since(e.diskCache.measuredAt) < ttl {
+		value := e.diskCache.value
+		e.diskCache.mu.Unlock()
+		return value, nil
+	}
+	flight := e.diskCache.inFlight
+	if flight == nil {
+		flight = &diskUsageFlight{done: make(chan struct{}), gen: e.diskCache.gen}
+		e.diskCache.inFlight = flight
+		measure := e.diskCache.measure
+		if measure == nil {
+			measure = e.measureDiskUsage
+		}
+		base := e.ctx
+		if base == nil {
+			base = context.Background()
+		}
+		go func() {
+			runCtx, cancel := context.WithTimeout(base, 2*time.Minute)
+			defer cancel()
+			val, err := measure(runCtx)
+			flight.value, flight.err = val, err
+			e.diskCache.mu.Lock()
+			if e.diskCache.inFlight == flight {
+				e.diskCache.inFlight = nil
+			}
+			if err == nil && e.diskCache.gen == flight.gen {
+				e.diskCache.valid = true
+				e.diskCache.value = val
+				e.diskCache.measuredAt = time.Now()
+			}
+			e.diskCache.mu.Unlock()
+			close(flight.done)
+		}()
+	}
+	e.diskCache.mu.Unlock()
+
+	select {
+	case <-flight.done:
+		return flight.value, flight.err
+	case <-ctx.Done():
+		return diskUsage{}, ctx.Err()
+	}
+}
 
 type diskUsage struct {
 	LayersSize uint64
@@ -47,7 +127,7 @@ type volumeUsage struct {
 func (e *Engine) diskUsageHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 	defer cancel()
-	result, err := e.measureDiskUsage(ctx)
+	result, err := e.cachedDiskUsage(ctx)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -80,6 +160,12 @@ func (e *Engine) measureDiskUsage(ctx context.Context) (diskUsage, error) {
 		return diskUsage{}, err
 	}
 
+	// Probe BuildKit cache usage concurrently with guest filesystem measurement.
+	buildCacheCh := make(chan []buildCacheUsage, 1)
+	go func() {
+		buildCacheCh <- e.buildCacheUsage(ctx)
+	}()
+
 	measured := map[string]map[string]uint64{"l": {}, "c": {}, "v": {}, "d": {}}
 	guestMeasured := false
 	if e.session != nil && e.session.Err() == nil {
@@ -101,7 +187,7 @@ func (e *Engine) measureDiskUsage(ctx context.Context) (diskUsage, error) {
 
 	result := diskUsage{
 		Images: make([]map[string]any, 0, len(images)), Containers: containers,
-		Volumes: make([]volumeUsage, 0, len(volumes)), BuildCache: e.buildCacheUsage(ctx),
+		Volumes: make([]volumeUsage, 0, len(volumes)), BuildCache: <-buildCacheCh,
 	}
 	if total := measured["d"]["total"]; total != 0 {
 		result.FaboDisk = &dataDiskUsage{Total: total, Free: measured["d"]["free"]}
