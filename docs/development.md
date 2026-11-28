@@ -81,9 +81,13 @@ builder that loads what it builds into the engine. The installed app
 (`com.openfabrica.fabo`) also puts `~/.fabo/bin` on PATH, links `/usr/local/bin/fabo`,
 adds its Compose and buildx to docker's plugin path, makes its context
 docker's default when there is no other engine, and points Testcontainers
-at the engine. A flavored app leaves all of those alone. `fabo setup
---uninstall` takes back exactly what setup did and stops the engine; the
-data stays. `DOCKER_CONFIG` redirects everything setup writes for docker,
+at the engine. It also removes a `credsStore` or `credHelpers` entry from
+docker's `config.json` when the `docker-credential-<name>` program it names
+is not installed (as `osxkeychain` after Docker Desktop is removed): with
+such an entry every registry login fails, and a build reports it as the
+image not being found. A flavored app leaves all of those alone. `fabo setup
+--uninstall` takes back what setup did, except that entry, and stops the
+engine; the data stays. `DOCKER_CONFIG` redirects everything setup writes for docker,
 which keeps a trial run out of `~/.docker`.
 
 The launcher's commands: `fabo` or `fabo ui` opens the window, and starts

@@ -21,6 +21,9 @@ import (
 //     profiles adds to the end of PATH, so a docker CLI already installed
 //     keeps priority; and /usr/local/bin/fabo when that directory is the user's
 //   - on a Mac with no other Docker engine, this context as docker's default
+//   - docker's credsStore and credHelpers entries whose helper program is
+//     no longer installed, removed so registry logins work again (this one
+//     is not put back by --uninstall: the helper is still missing)
 //   - a buildx builder that loads what it builds into the engine, and the
 //     choice of builder for plain `docker build` (buildwith_darwin.go)
 //   - ~/.testcontainers.properties while /var/run/docker.sock is free,
@@ -131,6 +134,11 @@ func (s *setup) run(args []string) error {
 	}
 	if contents := s.contents(); contents != "" {
 		if err := step("setting up the fabo and docker commands", s.bundledCLI(contents)); err != nil {
+			return err
+		}
+	}
+	if !n.flavored {
+		if err := step("checking docker's credential helper", s.dropMissingCredentialHelpers()); err != nil {
 			return err
 		}
 	}

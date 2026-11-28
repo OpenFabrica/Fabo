@@ -522,3 +522,54 @@ func TestBuildWithFaboKeepsPersistedBuilderChoice(t *testing.T) {
 		t.Fatal("could not switch back to Docker")
 	}
 }
+
+// Docker Desktop leaves `credsStore: osxkeychain` behind when it is removed,
+// and every build that needs a registry login then fails as "not found".
+func TestMissingCredentialHelpersAreDropped(t *testing.T) {
+	s := sandbox(t, "com.openfabrica.fabo")
+	t.Setenv("PATH", filepath.Join(s.in.home, "path"))
+	config := filepath.Join(s.docker, "config.json")
+	helper := func(dir, name string) {
+		t.Helper()
+		path := filepath.Join(dir, "docker-credential-"+name)
+		write(t, path, "#!/bin/sh\n")
+		if err := os.Chmod(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	helper(filepath.Join(s.in.home, "path"), "onpath")
+	helper(s.root+"/opt/homebrew/bin", "brewed")
+	write(t, config, `{"auths":{"registry.example":{}},"credsStore":"osxkeychain","currentContext":"fabo",
+		"credHelpers":{"gcr.io":"gone","ecr.example":"brewed","corp.example":"onpath"}}`)
+	var out strings.Builder
+	s.out = &out
+	if err := s.dropMissingCredentialHelpers(); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := readJSON(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	helpers := cfg["credHelpers"].(object)
+	if _, kept := cfg["credsStore"]; kept || helpers["gcr.io"] != nil || helpers["ecr.example"] != "brewed" || helpers["corp.example"] != "onpath" ||
+		cfg["currentContext"] != "fabo" || cfg["auths"] == nil {
+		t.Fatalf("config after repair: %v", cfg)
+	}
+	if !strings.Contains(out.String(), "`gone`, `osxkeychain`") {
+		t.Fatalf("user was not told: %q", out.String())
+	}
+	// A helper that is installed stays, and nothing is rewritten or said.
+	helper(s.root+"/usr/local/bin", "osxkeychain")
+	write(t, config, `{"credsStore":"osxkeychain"}`)
+	out.Reset()
+	if err := s.dropMissingCredentialHelpers(); err != nil || out.Len() != 0 || read(t, config) != `{"credsStore":"osxkeychain"}` {
+		t.Fatalf("working helper touched: %v %q %s", err, out.String(), read(t, config))
+	}
+	// No config file yet is not an error.
+	if err := os.Remove(config); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.dropMissingCredentialHelpers(); err != nil || exists(config) {
+		t.Fatalf("missing config: %v", err)
+	}
+}
