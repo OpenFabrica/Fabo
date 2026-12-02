@@ -167,6 +167,7 @@ Linux 宿主和其余发行版的真实运行、完整 `tests/e2e.sh` 尚未复�
 | USB | 三个平台的 USB 页都已接上：Windows 经 fabo-win 和 usbipd-win，macOS 经 `fabo usb list --json` / `attach` / `detach`（首次 attach 装 helper），Linux 只列设备与 `--device` 路径。未做：上游显示的设备在容器里的 `/dev` 节点（引擎没有 `/fabo/usb/nodes`）、按名称猜设备类型图标 | `ui/index.html`、上游 `crates/kiri/src/usb.rs` 的 `ui_list`、`crates/kiri-win/src/usb.rs` |
 | Share 余项 | Share 页和 `fabo share` 已对齐（见上文「公网共享」）；未做上游的账号用量面板、账号在其他电脑上的链接列表（`/v1/tunnels/live` 已有，未接界面）以及 Pod / Service 的 Kubernetes 共享 | `ui/sharing.rs`、`ui/index.html` |
 | 更新与诊断入口 | Windows 窗口已接更新检查 / 下载 / 安装（fabo-win）和诊断（打开日志文件夹、生成脱敏报告）；macOS / Linux 桌面仍未接入更新与诊断，所有平台都没有窗口内日志查看、报告上传和崩溃报告设置 | `ui/mod.rs`、`ui/index.html`、`update.rs`、`diag/` |
+| 动态内存（引擎） | 气球策略已对齐上游 #891（见上文「动态内存」）；待补：`vm.json` 的 `memory_min_mib`（下限）和 `balloon` 开关（现在只有 `FABO_NO_BALLOON`），以及容器因内存被杀前先把气球放到上限的 `relieve_memory` | `crates/kiri/src/daemon/engine.rs` 的 `memory_min`、`balloon_enabled_for`、`relieve_memory` |
 
 上表的 `ui/` 等相对路径均位于上游 `crates/kiri/src/`。表中列为「引擎已有」的接口不代表桌面流程已完成。
 
@@ -209,7 +210,7 @@ Linux 宿主和其余发行版的真实运行、完整 `tests/e2e.sh` 尚未复�
   - 只要状态目录里还有 `.corrupt-` 文件，层 GC 和卷删除就停用；
   - 网络引用失效的容器在启动时报 409。
 - **kill**：SIGKILL 等容器退出后才回答（`killed-code`），`kill` 和 `stop` 在 SIGKILL 后最多等 10 s。
-- **动态内存**（早于 `a649319` 的缺口）：VM 配气球设备，daemon 每秒按 guest 上报的已用内存设目标为「已用 + 256 MiB」，收缩每次最多 256 MiB；guest 用 PSI 触发器在内存停顿时发 MemoryPressure，宿主一次加 1 GiB。`FABO_NO_BALLOON=1` 关闭。实测（macOS 27.2.1）：能压住页缓存增长（容器读写 3 GiB 文件后 VM 占用 2.5 GB，关闭时 3.4 GB），但 Apple 的气球不把已用过的页还给 macOS（设备不提供 free page reporting），已涨上去的占用只有休眠或停止 VM 才会回落。
+- **动态内存**（早于 `a649319` 的缺口）：VM 配气球设备，策略与上游 #891 一致：daemon 每秒读 guest 上报的已用内存、MemAvailable、Committed_AS 和气球大小，让 MemAvailable 保持在 VM 内存的四分之一（512 MiB 到 2 GiB），收缩每次最多 128 MiB，MemAvailable 低于这个余量时不收缩；guest 用 PSI 触发器在内存停顿时发 MemoryPressure，宿主一次加 1 GiB，并保持 60 秒。Fabo 另加两条：只有整个 VM 在回收内存（`allocstall_*` 或 `pgscan_kswapd` 增长）时 guest 才发 MemoryPressure；有运行中容器时的下限在最后一个容器停止后保留 60 秒。0.8.0 及以前是「已用 + 256 MiB」，没算内核保留内存，会在充气和放气之间来回振荡，见 `docs/performance/balloon-thrash-2026-12-01.md`。`FABO_NO_BALLOON=1` 关闭。旧策略下实测（macOS 27.2.1，之后未重测）：能压住页缓存增长（容器读写 3 GiB 文件后 VM 占用 2.5 GB，关闭时 3.4 GB），但 Apple 的气球不把已用过的页还给 macOS（设备不提供 free page reporting），已涨上去的占用只有休眠或停止 VM 才会回落。
 - **daemon**：VM 启动失败时 daemon 不退出，无 guest 服务并在后台按 10 s 起、翻倍、最多 5 min 重试；原因见 `/fabo/resources` 的 `boot_error`。
 - **启动器与导入**：
   - shell profile 是悬空链接、读不了或只读时跳过，读失败绝不写入；setup 错误带步骤名；

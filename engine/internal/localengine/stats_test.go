@@ -87,3 +87,17 @@ func TestStatsStreamBelongsToOneRun(t *testing.T) {
 		t.Fatalf("old stream after restart: %v, want EOF", err)
 	}
 }
+
+func TestHasRunningContainers(t *testing.T) {
+	e := &Engine{containers: map[string]*container{
+		"stopped": {id: "stopped", state: "exited"},
+		"paused":  {id: "paused", state: "running", paused: true},
+	}}
+	if e.HasRunningContainers() {
+		t.Fatal("stopped and paused containers count as running")
+	}
+	e.containers["app"] = &container{id: "app", state: "running"}
+	if !e.HasRunningContainers() {
+		t.Fatal("a running container is not counted")
+	}
+}

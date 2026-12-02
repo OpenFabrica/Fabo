@@ -28,7 +28,7 @@ const apiVersion = "1.47"
 // component. Moves with apiVersion.
 const dockerEngineVersion = "27.5.1"
 
-// guestProtocol is the host-guest protocol this engine speaks, as "0.6".
+// guestProtocol is the host-guest protocol this engine speaks, as "0.7".
 var guestProtocol = guestwire.ProtocolString(guestwire.Version)
 
 // version is Fabo's own release, reported as FaboVersion; "fabo-go" when the

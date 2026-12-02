@@ -117,12 +117,37 @@ func sample() (guestwire.Stats, error) {
 		pages, _ := strconv.ParseUint(statm[1], 10, 64)
 		rss = pages * uint64(os.Getpagesize()) / 1024
 	}
+	vmstat := readText("/proc/vmstat")
 	return guestwire.Stats{
 		UptimeNS: now, MemoryTotalKiB: field(mem, "MemTotal:"),
 		MemoryAvailableKiB: field(mem, "MemAvailable:"), AgentRSSKiB: rss,
 		MemoryUsedKiB: heldMemoryKiB(), MemoryStall: pressure(readText("/proc/pressure/memory")),
-		OOMKills: field(readText("/proc/vmstat"), "oom_kill"),
+		OOMKills:           field(vmstat, "oom_kill"),
+		MemoryBalloonKiB:   balloonKiB(mem, vmstat, os.Getpid() == 1, uint64(os.Getpagesize())),
+		MemoryCommittedKiB: optionalField(mem, "Committed_AS:"),
 	}, nil
+}
+
+func balloonKiB(meminfo, vmstat string, isVMInit bool, pageSize uint64) uint64 {
+	if kib := optionalField(meminfo, "Balloon:"); kib != guestwire.StatsAbsent || !isVMInit {
+		return kib
+	}
+	if pages := optionalField(vmstat, "nr_balloon_pages"); pages != guestwire.StatsAbsent {
+		return pages * pageSize / 1024
+	}
+	return guestwire.StatsAbsent
+}
+
+func optionalField(text, key string) uint64 {
+	for line := range strings.SplitSeq(text, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && fields[0] == key {
+			if value, err := strconv.ParseUint(fields[1], 10, 64); err == nil {
+				return value
+			}
+		}
+	}
+	return guestwire.StatsAbsent
 }
 
 func readText(path string) string {

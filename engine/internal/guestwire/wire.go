@@ -30,13 +30,16 @@ const (
 // 0.6 changes the host-bound relay header (HostBound): it carries the
 // protocol and the container's source address, and UDP is relayed to the
 // host as well as TCP.
+//
+// 0.7 appends the guest's balloon size and committed address space to
+// StatsMessage, which the host's balloon needs to size the VM.
 const (
 	ProtocolMajor = 0
-	ProtocolMinor = 6
+	ProtocolMinor = 7
 	Version       = ProtocolMajor<<8 | ProtocolMinor
 )
 
-// ProtocolString spells a Hello version field as major.minor, as "0.6".
+// ProtocolString spells a Hello version field as major.minor, as "0.7".
 func ProtocolString(version uint16) string {
 	return fmt.Sprintf("%d.%d", version>>8, version&0xff)
 }
@@ -177,14 +180,18 @@ func CheckPing(rw io.ReadWriter, nonce uint64) error {
 type Stats struct {
 	UptimeNS, MemoryTotalKiB, MemoryAvailableKiB, AgentRSSKiB uint64
 	MemoryUsedKiB, MemoryStall, OOMKills                      uint64
+	MemoryBalloonKiB, MemoryCommittedKiB                      uint64
 }
 
-// Frame encodes the current seven-field resource sample.
+const StatsAbsent = ^uint64(0)
+
+// Frame encodes the current nine-field resource sample.
 func (s Stats) Frame() Frame {
-	payload := make([]byte, 0, 56)
+	payload := make([]byte, 0, 72)
 	for _, value := range [...]uint64{
 		s.UptimeNS, s.MemoryTotalKiB, s.MemoryAvailableKiB, s.AgentRSSKiB,
 		s.MemoryUsedKiB, s.MemoryStall, s.OOMKills,
+		s.MemoryBalloonKiB, s.MemoryCommittedKiB,
 	} {
 		payload = binary.LittleEndian.AppendUint64(payload, value)
 	}
@@ -217,15 +224,17 @@ func DecodeStats(f Frame) (Stats, error) {
 	if err := expect(f, StatsMessage); err != nil {
 		return Stats{}, err
 	}
-	// The original message has four words. New agents append three fields.
-	if n := len(f.Payload); n < 32 || n > 56 || n%8 != 0 {
+	// The original message has four words. Later agents append three
+	// fields, then the balloon and committed words, which read as absent
+	// when a shorter sample leaves them out.
+	if n := len(f.Payload); n < 32 || n > 72 || n%8 != 0 {
 		return Stats{}, fmt.Errorf("invalid guest stats size %d", n)
 	}
-	var words [7]uint64
+	words := [9]uint64{7: StatsAbsent, 8: StatsAbsent}
 	for i := 0; i < len(f.Payload)/8; i++ {
 		words[i] = binary.LittleEndian.Uint64(f.Payload[i*8:])
 	}
-	return Stats{words[0], words[1], words[2], words[3], words[4], words[5], words[6]}, nil
+	return Stats{words[0], words[1], words[2], words[3], words[4], words[5], words[6], words[7], words[8]}, nil
 }
 
 func readReply(r io.Reader, kind Kind) (Frame, error) {

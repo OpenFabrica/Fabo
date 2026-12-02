@@ -187,3 +187,14 @@ func (e *Engine) GuestStats(ctx context.Context) (guestwire.Stats, error) {
 	}
 	return e.session.Stats(ctx)
 }
+
+func (e *Engine) HasRunningContainers() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, c := range e.containers {
+		if c.state == "running" && !c.paused {
+			return true
+		}
+	}
+	return false
+}

@@ -322,8 +322,9 @@ func (s *supervisor) wakeLocked(explicit bool) error {
 	instance := &engineInstance{engine: engine, handler: engine.Handler(), guest: guest, ctx: ctx, cancel: cancel, boot: settings, diskGB: bootDisk, balloon: vmBalloon}
 	if vmBalloon != nil {
 		vmBalloon.stats = engine.GuestStats
+		vmBalloon.hasRunningContainers = engine.HasRunningContainers
 		// Ends with ctx, which shutdown cancels before it releases the VM.
-		go vmBalloon.run(ctx, balloonInterval)
+		go vmBalloon.run(ctx, balloonInterval, time.Now)
 	}
 	if s.vm != nil && guest.relay != nil {
 		instance.usb = newUSBSessions(guest.relay)

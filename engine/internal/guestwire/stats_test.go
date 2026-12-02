@@ -16,7 +16,7 @@ func TestSessionStats(t *testing.T) {
 	events := make(chan RunEvent, 4)
 	session := NewSession(host, func(event RunEvent) { events <- event })
 	defer session.Close()
-	want := Stats{UptimeNS: 1, MemoryTotalKiB: 8 << 20, MemoryAvailableKiB: 6 << 20, AgentRSSKiB: 9, MemoryUsedKiB: 700 << 10, MemoryStall: 12, OOMKills: 3}
+	want := Stats{UptimeNS: 1, MemoryTotalKiB: 8 << 20, MemoryAvailableKiB: 6 << 20, AgentRSSKiB: 9, MemoryUsedKiB: 700 << 10, MemoryStall: 12, OOMKills: 3, MemoryBalloonKiB: 1 << 20, MemoryCommittedKiB: 2 << 20}
 	go func() {
 		frame, err := ReadFrame(guest, nil)
 		if err != nil || frame.Kind != StatsRequest {
@@ -44,15 +44,28 @@ func TestSessionStats(t *testing.T) {
 	}
 }
 
-// DecodeStats takes the original four-word sample and rejects other sizes.
 func TestDecodeStatsSizes(t *testing.T) {
-	short := Stats{UptimeNS: 5, MemoryTotalKiB: 6}.Frame()
-	short.Payload = short.Payload[:32]
-	if got, err := DecodeStats(short); err != nil || got.MemoryTotalKiB != 6 || got.MemoryUsedKiB != 0 {
-		t.Fatalf("four-word sample: %+v, %v", got, err)
+	full := Stats{UptimeNS: 5, MemoryTotalKiB: 6, MemoryUsedKiB: 7, OOMKills: 8, MemoryBalloonKiB: 0, MemoryCommittedKiB: 9}
+	if got, err := DecodeStats(full.Frame()); err != nil || got != full {
+		t.Fatalf("nine-word sample: %+v, %v", got, err)
 	}
-	bad := Frame{Kind: StatsMessage, Payload: make([]byte, 12)}
-	if _, err := DecodeStats(bad); err == nil {
-		t.Fatal("a 12-byte sample decoded")
+	for _, tc := range []struct {
+		words int
+		want  Stats
+	}{
+		{4, Stats{UptimeNS: 5, MemoryTotalKiB: 6, MemoryBalloonKiB: StatsAbsent, MemoryCommittedKiB: StatsAbsent}},
+		{7, Stats{UptimeNS: 5, MemoryTotalKiB: 6, MemoryUsedKiB: 7, OOMKills: 8, MemoryBalloonKiB: StatsAbsent, MemoryCommittedKiB: StatsAbsent}},
+		{8, Stats{UptimeNS: 5, MemoryTotalKiB: 6, MemoryUsedKiB: 7, OOMKills: 8, MemoryBalloonKiB: 0, MemoryCommittedKiB: StatsAbsent}},
+	} {
+		short := full.Frame()
+		short.Payload = short.Payload[:tc.words*8]
+		if got, err := DecodeStats(short); err != nil || got != tc.want {
+			t.Fatalf("%d-word sample: %+v, %v", tc.words, got, err)
+		}
+	}
+	for _, size := range []int{12, 24, 80} {
+		if _, err := DecodeStats(Frame{Kind: StatsMessage, Payload: make([]byte, size)}); err == nil {
+			t.Fatalf("a %d-byte sample decoded", size)
+		}
 	}
 }

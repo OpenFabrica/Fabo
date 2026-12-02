@@ -752,22 +752,59 @@ stateDiagram-v2
     Stopped --> Awake: explicit wake
 ```
 
-While the VM runs, a memory balloon keeps it at what its processes hold
-(the guest's own cgroup count: anonymous, shared and kernel memory, not the
-page cache) plus 256 MiB, never below 256 MiB nor above its memory setting.
-The daemon samples the guest every second over the session (StatsRequest),
-shrinks the target by at most 256 MiB a sample and grows it at once. The
-guest arms a PSI trigger on `/proc/pressure/memory` (some task stalled
-50 ms of a 500 ms window) and sends MemoryPressure, at most ten times a
-second; each grows the target by 1 GiB, so an allocation never waits for
-the next sample. The balloon device offers deflate-on-OOM, so the guest
-can take pages back from it before it kills anything. `GET
-/fabo/resources` reports `memory_target_mib` and `memory_used_mib` while
-the balloon runs; `FABO_NO_BALLOON=1` turns it off and leaves the VM all
-of its memory.
+While the VM runs, a memory balloon keeps the guest's `MemAvailable` near
+a headroom of a quarter of the VM's memory (at least 512 MiB, at most
+2 GiB) and gives the rest back to macOS. This is upstream Kiri's policy
+since #891. The daemon samples the guest every second over the session
+(StatsRequest). The guest reports what its processes hold (the root
+cgroup's anonymous, shared and kernel memory), `MemTotal`, `MemAvailable`,
+`Committed_AS` and the balloon's size (`Balloon:` in `/proc/meminfo`, else
+`nr_balloon_pages`). From these the daemon takes the guest's need as the
+largest of:
 
-What the balloon does on macOS: it limits how far the guest's page cache
-grows, so a workload that streams files raises the VM process's memory
+- the VM's memory minus balloon minus `MemAvailable` (this counts the
+  kernel's boot reserve, uncharged kernel memory and page cache the guest
+  cannot drop);
+- what its processes hold plus the kernel's boot reserve (the VM's memory
+  minus `MemTotal`);
+- `Committed_AS`, capped at held memory plus half the VM's memory (at most
+  4 GiB), plus the boot reserve;
+- a held peak (see below).
+
+The target is that need plus the headroom, within a floor and the VM's
+memory setting. The floor is a quarter of the VM's memory (at least
+1 GiB) while a container runs and for 60 s after the last one stops, and
+256 MiB otherwise. The target grows at once, shrinks at most 128 MiB a
+sample, does not move for less than 64 MiB, and never shrinks while
+`MemAvailable` is below the headroom.
+
+The guest arms a PSI trigger on `/proc/pressure/memory` (some task stalled
+50 ms of a 500 ms window). It sends MemoryPressure, at most ten times a
+second, only when the VM as a whole reclaimed memory since its previous
+check (at most a second before): an `allocstall_*` counter or
+`pgscan_kswapd` in `/proc/vmstat` grew. A container that stalls inside its
+own `--memory` limit in an otherwise quiet VM reclaims only its cgroup,
+which moves neither counter (measured on the 6.18.58 guest), and is not
+reported. Each notice grows the target by 1 GiB at once. The next sample
+raises the held peak to the grown target minus the headroom and holds it
+for 60 s. A new peak in the need, or any growth, also holds it for 60 s.
+After the hold the peak decays by 64 MiB every 5 s. This is upstream's
+behavior, and it has a cost: a hot file working set larger than the
+headroom (which `MemAvailable` counts as available) makes a slow cycle of
+about 1 GiB every two to three minutes, one short stall each time. Stalls
+that more memory does not fix, and that pass the guest's check (a
+container inside its own limit while other I/O keeps kswapd busy), grow
+the VM too; more often than every three minutes or so they keep it near
+its full memory, which turns the balloon off without thrashing (see
+`docs/performance/balloon-thrash-2026-12-01.md`).
+The balloon device offers deflate-on-OOM, so the guest can take pages back
+from it before it kills anything. `GET /fabo/resources` reports
+`memory_target_mib` and `memory_used_mib` while the balloon runs;
+`FABO_NO_BALLOON=1` turns it off and leaves the VM all of its memory.
+
+What the balloon does on macOS (measured with the policy before #891,
+"held + 256 MiB"; not measured again since): it limits how far the guest's
+page cache grows, so a workload that streams files raises the VM process's memory
 less (writing and reading back 3 GiB in a container: 2.5 GB instead of
 3.4 GB on macOS 27.2). What it does not do: give back memory the VM has
 already used. Apple's `VZVirtioTraditionalMemoryBalloonDevice` takes pages
