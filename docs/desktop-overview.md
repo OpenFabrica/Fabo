@@ -2213,6 +2213,25 @@ flowchart LR
     Relay --> Service[Container HTTP service]
 ```
 
+A name no running container answers to goes to the Kubernetes cluster when
+the `fabo-k8s` node runs and the cluster's last LoadBalancer query listed
+TCP port 80. The router dials the node's address on port 80 and keeps the
+request's Host header, so the ingress controller routes by its rules.
+Outside the two Fabo suffixes, only `localhost`, `*.localhost` and IP
+literals take the same path; any other Host answers 404, so a page that
+rebinds its own domain to the loopback address cannot reach the cluster.
+Without such a cluster the router answers 404, as before. A failed
+connection to the cluster answers 502.
+
+```mermaid
+flowchart LR
+    Request[HTTP or HTTPS request] --> Match{Fabo name of a running container?}
+    Match -->|yes| Container[Container HTTP service]
+    Match -->|no| LB{k8s LoadBalancer on TCP 80?}
+    LB -->|yes| Ingress[Node port 80: ingress controller]
+    LB -->|no| NotFound[404]
+```
+
 In the side-by-side Fabo Go bundle, choose free HTTP and HTTPS ports under
 **Advanced tools → Settings → Domains**. Use
 `http://myapp.fabo.localhost:<port>` or
@@ -2250,25 +2269,6 @@ lookups there. There is no `https` switch on Windows. See docs/windows.md.
 
 The daemon binds both replacement ports before saving the setting or
 closing a previous listener. A container publishing a router's TCP port
-A name no running container answers to goes to the Kubernetes cluster when
-the `fabo-k8s` node runs and the cluster's last LoadBalancer query listed
-TCP port 80. The router dials the node's address on port 80 and keeps the
-request's Host header, so the ingress controller routes by its rules.
-Outside the two Fabo suffixes, only `localhost`, `*.localhost` and IP
-literals take the same path; any other Host answers 404, so a page that
-rebinds its own domain to the loopback address cannot reach the cluster.
-Without such a cluster the router answers 404, as before. A failed
-connection to the cluster answers 502.
-
-```mermaid
-flowchart LR
-    Request[HTTP or HTTPS request] --> Match{Fabo name of a running container?}
-    Match -->|yes| Container[Container HTTP service]
-    Match -->|no| LB{k8s LoadBalancer on TCP 80?}
-    LB -->|yes| Ingress[Node port 80: ingress controller]
-    LB -->|no| NotFound[404]
-```
-
 takes precedence while it owns the port. The router tries to reclaim the
 port every three seconds. Accepted requests remain on their original
 connection when a listener moves.
