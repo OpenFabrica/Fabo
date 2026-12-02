@@ -2,6 +2,15 @@
 
 每次发版在最上面加一节 `## <版本> · <日期> · <渠道>`（渠道：`alpha` / `beta` / `rc` / `stable`），面向用户，一行一条。规则见 [docs/release.md](docs/release.md)。
 
+## 0.9.0 · 2026-12-02 · stable
+
+- Kubernetes 设置新增「启用 Ingress（Traefik）」开关，并可指定 k3s 版本和额外的 k3s 参数；保存后重建节点，集群数据保留。
+- Kubernetes 页新增 Ingress 和存储（卷声明、存储类）列表；Ingress 详情列出主机名，可直接打开。
+- 没有容器匹配的 `*.fabo.local` 名字，以及发到 `localhost` 和本机 IP 的请求，转给集群的 Ingress；同名容器优先。
+- `fabo k8s set` 新增 `--ingress`、`--version`、`--k3s-arg`、`--clear-k3s-args`。
+- 动态内存改用上游 Kiri 的策略：VM 始终留出四分之一内存作余量（512 MiB 到 2 GiB），有容器运行时不低于四分之一；内存停顿后一分钟内不收回，减少反复扩缩造成的卡顿。
+- 容器只在自己的 `--memory` 限额内卡顿时，不再让整台 VM 扩大内存。
+
 ## 0.8.0 · 2026-11-29 · stable
 
 - 主窗口界面重做：新的配色和排版，窄窗口下各页面不再挤压。
