@@ -374,10 +374,7 @@ func (s *desktop) pageSummary() string {
 		}
 		return fmt.Sprintf(tr("%d 个运行中", "%d running"), running)
 	case kubernetesPage:
-		if s.kube.tab == 1 {
-			return "Services"
-		}
-		return "Pods"
+		return s.kubernetesKind().title
 	case imagesPage:
 		var total int64
 		for _, img := range s.images {
@@ -720,9 +717,9 @@ func (s *desktop) kubernetesGroup(c *ui.Context, p palette, open bool) {
 		items.AlignItems(ui.Center)
 	}
 	items.Children(func() {
-		for i, kind := range []struct{ icon, name string }{{"hexagon", "Pods"}, {"plug", "Services"}} {
-			n := navItem{page: kubernetesPage, icon: kind.icon, zh: kind.name, en: kind.name}
-			if s.navButton(c.Key("nav-k8s-"+kind.name), p, n, open, s.page == kubernetesPage && s.kube.tab == i, "", false) {
+		for i, kind := range kubernetesKinds {
+			n := navItem{page: kubernetesPage, icon: kind.icon, zh: kind.title, en: kind.title}
+			if s.navButton(c.Key("nav-k8s-"+kind.title), p, n, open, s.page == kubernetesPage && s.kube.tab == i, "", false) {
 				s.navigate(kubernetesPage)
 				s.kube.tab = i
 			}

@@ -6,7 +6,7 @@
 
 | 命令 | 用途 | 状态与边界 |
 | --- | --- | --- |
-| `fabo k8s start [--use]`、`stop`、`status`、`delete`、`set` | 单节点 k3s 集群 | 当前实例的 Docker API、`fabo-k8s` 容器和卷；设置在实例目录的 `k8s.json` |
+| `fabo k8s start [--use]`、`stop`、`status`、`delete`、`set [--lan on\|off] [--tls-san NAME,…] [--port N] [--ingress on\|off] [--version TAG\|default] [--k3s-arg ARG]… [--clear-k3s-args]` | 单节点 k3s 集群 | 当前实例的 Docker API、`fabo-k8s` 容器和卷；设置在实例目录的 `k8s.json` |
 | `fabo import [orbstack\|desktop-linux] [--list \| --json \| image\|volume\|container NAME]` | 从另一 Docker context 复制资源 | 默认源为 `orbstack`，目标始终是当前实例的 socket；`--json` 输出清单供桌面使用 |
 | `fabo import --sources` | 列出本机可迁入的源引擎（JSON） | 只读 docker context，不要求引擎在线；指向当前实例的 context 不列出 |
 | `fabo context [use NAME]` | 读出或切换 plain docker 使用的 context（macOS） | 无参数时输出 `{"current","ours","app"}`；`DOCKER_CONTEXT` 优先，`/var/run/docker.sock` 属于本实例时 `default` 视为本实例。`use` 本实例时先写入其 context，`default` 清除选择，其他名字须已存在 |
@@ -50,11 +50,56 @@ flowchart TD
 fabo k8s start --use
 fabo k8s status
 fabo k8s set --port 16443 --tls-san dev.example.test
+fabo k8s set --ingress on
+fabo k8s set --version v1.36.2-k3s1 --k3s-arg --disable=servicelb
+fabo k8s set --version default --clear-k3s-args
 fabo k8s stop
 fabo k8s delete
 ```
 
-使用上游固定的 `rancher/k3s:v1.37.1-k3s1` 镜像，特权容器、持久卷、`unless-stopped` 重启策略与宿主目录共享。启动等待节点 Ready，写入 CoreDNS 宿主名称配置；默认为回环 API，`set --lan on` 才监听所有 IPv4 接口。默认端口 6443 被占用时，启动在其后 20 个端口内寻找空闲端口；显式设置被占用的端口会报错。
+默认使用 `rancher/k3s:v1.37.1-k3s1` 镜像，特权容器、持久卷、`unless-stopped` 重启策略与宿主目录共享。启动等待节点 Ready，写入 CoreDNS 宿主名称配置；默认为回环 API，`set --lan on` 才监听所有 IPv4 接口。默认端口 6443 被占用时，启动在其后 20 个端口内寻找空闲端口；显式设置被占用的端口会报错。
+
+`set` 的其余设置：
+
+| 选项 | 作用 |
+| --- | --- |
+| `--ingress on\|off` | 打开时 k3s 不带 `--disable traefik`，启动自带的 Traefik。默认关闭，与上游相同 |
+| `--version TAG\|default` | 节点镜像改用 `rancher/k3s:TAG`。标签只能含字母、数字、`.`、`_`、`-`，最长 128 字节。`default` 或空值恢复默认版本。换版本时先拉取镜像，拉取失败则不保存设置、不动节点 |
+| `--k3s-arg ARG` | 追加到 `k3s server` 末尾，可重复，最多 64 个，每个最多 512 字节，不能含控制字符。同一次 `set` 里出现的全部 `--k3s-arg` 替换已保存的列表 |
+| `--clear-k3s-args` | 清空已保存的额外参数 |
+
+每个选项也可以写成 `--flag=value`，例如 `--k3s-arg=--disable=servicelb`。额外参数排在 Fabo 自己的参数之后。`--ingress on` 和 `--k3s-arg --disable=traefik` 同时存在时，Traefik 仍然关闭。`status` 和 `set` 输出当前的全部设置。三项都是默认值时，节点标签 `dev.fabo.k8s.config` 与旧版本相同，升级后已有节点不会重建。
+
+存储不需要额外设置：k3s 自带的 `local-path` 是默认 StorageClass，PVC 不写 `storageClassName` 也能绑定。PV 数据在节点的 `/var/lib/rancher/k3s/storage`，属于 `fabo-k8s` 卷，`stop` / `start` 和改设置后保留，`delete` 时删除。`/Users`、`/Volumes`（Linux 为 `/home`、`/mnt`、`/media`）按原路径挂进节点，`hostPath` 可以直接用这些目录。要把 PV 放到别的位置，用 `--k3s-arg --default-local-storage-path=PATH`。
+
+### Ingress 与容器域名
+
+打开 `--ingress` 后，Ingress 的 `host` 写成 `NAME.fabo.local` 或 `NAME.fabo.localhost`，就能从本机浏览器访问：
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: shop
+spec:
+  rules:
+    - host: shop.fabo.localhost
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: shop
+                port:
+                  number: 80
+```
+
+请求先到引擎的容器域名路由（默认 80 / 443，见 [Container domains](desktop-overview.md#container-domains)）。名字匹配到运行中的容器时，仍然交给该容器。没有容器匹配、且集群有 TCP 80 的 LoadBalancer 时，路由把请求原样转给节点的 80 端口，Host 头不变，由 Ingress 控制器按 `host` 分发。Fabo 后缀以外，只有 `localhost`、`*.localhost` 和 IP 地址会转给集群，其他 Host 返回 404。HTTPS 由路由用本实例的 CA 终止，再以 HTTP 转给集群。
+
+LAN 模式下，LoadBalancer 转发绑定 `0.0.0.0`，会像容器发布的端口一样从路由手里拿走 80 / 443。这时请求直接到 Ingress 控制器：HTTP 照常可用，HTTPS 使用控制器自己的证书，而不是 Fabo 的 CA。自己装的 ingress-nginx 等控制器，只要它的 Service 是 TCP 80 的 LoadBalancer，也走同一条路。
+
+Traefik 默认不信任来访的 `X-Forwarded-*` 头，所以经 HTTPS 访问时，后端看到的 `X-Forwarded-Proto` 仍是 `http`。如果应用按这个头跳转到 HTTPS，用 k3s 的 `HelmChartConfig` 给 Traefik 打开 `forwardedHeaders.insecure`。
 
 运行中修改设置会重建节点，保留集群卷；已停止的节点下次启动应用设置。`delete` 删除节点及卷，只忽略资源不存在的 404，其他失败返回错误。
 

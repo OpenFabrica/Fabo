@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"net"
 	"net/http"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -51,6 +53,84 @@ func TestK8sSettingsAndContainerContract(t *testing.T) {
 			t.Fatal(next, e)
 		}
 	}
+}
+func TestK8sIngressVersionAndExtraArgs(t *testing.T) {
+	for _, args := range [][]string{{"--ingress", "maybe"}, {"--version", "bad/tag"}, {"--version", "-v1"}, {"--version", "a..b"}, {"--k3s-arg", ""}, {"--k3s-arg", "  "}, {"--k3s-arg", "a\nb"}, {"--k3s-arg"}, {"--version"}} {
+		if _, e := k8sSettings(k8sConfig{}, args); e == nil {
+			t.Fatal(args)
+		}
+	}
+	tooMany := []string{}
+	for range k8sMaxArgs + 1 {
+		tooMany = append(tooMany, "--k3s-arg", "--debug")
+	}
+	if _, e := k8sSettings(k8sConfig{}, tooMany); e == nil {
+		t.Fatal("too many k3s args accepted")
+	}
+
+	defaults := k8sConfig{SAN: []string{}}
+	if got := k8sMade(defaults); got != `[false,[],6443,`+mustJSON(t, k8sFolders())+`]` {
+		t.Fatalf("default fingerprint changed, existing nodes would be recreated: %s", got)
+	}
+	if k8sMade(k8sConfig{}) != k8sMade(defaults) {
+		t.Fatal("nil and empty certificate names differ")
+	}
+	defaultCmd := strings.Join(k8sSpec(defaults, 6443)["Cmd"].([]string), " ")
+	if !strings.HasPrefix(defaultCmd, "server --disable traefik ") || k8sSpec(defaults, 6443)["Image"] != "rancher/k3s:"+k8sDefaultVersion {
+		t.Fatal(defaultCmd, k8sSpec(defaults, 6443)["Image"])
+	}
+
+	cfg, e := k8sSettings(defaults, []string{"--ingress", "on", "--version", "v1.36.2-k3s1", "--k3s-arg", "--disable=servicelb", "--k3s-arg", "--kubelet-arg=max-pods=50"})
+	if e != nil {
+		t.Fatal(e)
+	}
+	if !cfg.Ingress || cfg.Version != "v1.36.2-k3s1" || !slices.Equal(cfg.K3sArgs, []string{"--disable=servicelb", "--kubelet-arg=max-pods=50"}) {
+		t.Fatalf("%+v", cfg)
+	}
+	spec := k8sSpec(cfg, 6443)
+	cmd := strings.Join(spec["Cmd"].([]string), " ")
+	if strings.Contains(cmd, "traefik") || !strings.HasSuffix(cmd, "--disable=servicelb --kubelet-arg=max-pods=50") || spec["Image"] != "rancher/k3s:v1.36.2-k3s1" {
+		t.Fatal(cmd, spec["Image"])
+	}
+	if k8sMade(cfg) == k8sMade(defaults) {
+		t.Fatal("new settings do not change the node fingerprint")
+	}
+
+	joined, e := k8sSettings(defaults, []string{"--ingress=on", "--version=v1.36.2-k3s1", "--k3s-arg=--disable=servicelb", "--k3s-arg", "--kubelet-arg=max-pods=50"})
+	if e != nil || !reflect.DeepEqual(joined, cfg) {
+		t.Fatalf("--flag=value forms: %+v %v", joined, e)
+	}
+	if _, e := k8sSettings(defaults, []string{"--version=bad/tag"}); e == nil {
+		t.Fatal("--version=bad/tag accepted")
+	}
+
+	kept, e := k8sSettings(cfg, []string{"--lan", "on"})
+	if e != nil || !slices.Equal(kept.K3sArgs, cfg.K3sArgs) || kept.Version != cfg.Version || !kept.Ingress {
+		t.Fatalf("another flag dropped saved settings: %+v %v", kept, e)
+	}
+	replaced, _ := k8sSettings(cfg, []string{"--k3s-arg", "--debug"})
+	if !slices.Equal(replaced.K3sArgs, []string{"--debug"}) {
+		t.Fatal(replaced.K3sArgs)
+	}
+	cleared, e := k8sSettings(cfg, []string{"--clear-k3s-args", "--version", "default", "--ingress", "off"})
+	if e != nil || cleared.K3sArgs != nil || cleared.Version != "" || cleared.Ingress {
+		t.Fatalf("%+v %v", cleared, e)
+	}
+	if k8sMade(cleared) != k8sMade(defaults) {
+		t.Fatal("back to defaults does not restore the default fingerprint")
+	}
+	raw, _ := json.Marshal(cleared)
+	if strings.Contains(string(raw), "version") || strings.Contains(string(raw), "k3s_args") || strings.Contains(string(raw), "ingress") {
+		t.Fatal(string(raw))
+	}
+}
+func mustJSON(t *testing.T, v any) string {
+	t.Helper()
+	raw, e := json.Marshal(v)
+	if e != nil {
+		t.Fatal(e)
+	}
+	return string(raw)
 }
 func TestK8sInspectDoesNotHideServerFailure(t *testing.T) {
 	for _, status := range []int{404, 500} {

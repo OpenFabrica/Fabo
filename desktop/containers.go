@@ -45,12 +45,15 @@ func (s *desktop) localURL(x container) string {
 	if x.State != "running" || len(x.Ports) == 0 {
 		return ""
 	}
-	name := x.domainName()
-	suffix, scheme, port, standard := s.domainSuffix(), "http", s.domains.HTTP.Port, 80
-	if s.namesOK && s.names.HTTPS {
+	return s.routerURL(x.domainName() + "." + s.domainSuffix())
+}
+
+func (s *desktop) routerURL(host string) string {
+	scheme, port, standard := "http", s.domains.HTTP.Port, 80
+	if s.namesOK && s.names.HTTPS && (strings.HasSuffix(host, ".fabo.local") || strings.HasSuffix(host, ".fabo.localhost")) {
 		scheme, port, standard = "https", s.domains.HTTPS.Port, 443
 	}
-	addr := scheme + "://" + name + "." + suffix
+	addr := scheme + "://" + host
 	if s.domainsOK && port != 0 && port != standard {
 		addr += fmt.Sprintf(":%d", port)
 	}

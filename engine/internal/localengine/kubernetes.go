@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/netip"
 	"strconv"
@@ -20,6 +21,7 @@ const (
 	kubernetesLabel      = "dev.fabo.k8s"
 	kubernetesAPI        = 6443
 	kubernetesQueryLimit = 64 << 10
+	kubernetesHTTP       = 80
 )
 
 type kubernetesPort struct {
@@ -147,6 +149,7 @@ func (e *Engine) syncKubernetesServices(c *container, attempt *runAttempt, wante
 	if e.closed || c.state != "running" || c.attempt != attempt {
 		return
 	}
+	attempt.kubeServicePorts = wanted
 	for port, forward := range attempt.kubernetesPorts {
 		if !wanted[port] {
 			forward.close()
@@ -180,6 +183,37 @@ func (e *Engine) syncKubernetesServices(c *container, attempt *runAttempt, wante
 		attempt.kubernetesPorts[port] = forward
 		forward.start()
 	}
+}
+
+func (e *Engine) kubernetesIngress() (netip.Addr, *runAttempt, bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	node := e.kubernetesNode()
+	if e.closed || node == nil || node.paused || node.attempt == nil || !node.attempt.kubeServicePorts[kubernetesPort{kubernetesHTTP, "tcp"}] {
+		return netip.Addr{}, nil, false
+	}
+	address := node.networkAddress()
+	return address, node.attempt, address.IsValid()
+}
+
+func (e *Engine) dialKubernetesIngress(ctx context.Context) (net.Conn, error) {
+	address, attempt, found := e.kubernetesIngress()
+	if !found {
+		return nil, errMissing
+	}
+	select {
+	case <-attempt.done:
+		return nil, errMissing
+	default:
+	}
+	conn, err := dialPublishedPort(ctx, e.guestRelay, "tcp", guestwire.RelayFramedTCPPort, netip.AddrPortFrom(address, kubernetesHTTP))
+	if err != nil {
+		return nil, fmt.Errorf("connect to Kubernetes ingress: %w", err)
+	}
+	if e.guestRelay != nil {
+		return guestwire.NewRelayTCPConn(conn), nil
+	}
+	return conn, nil
 }
 
 func (e *Engine) kubernetesServices(c *container, attempt *runAttempt) (string, bool) {

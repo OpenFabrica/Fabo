@@ -97,6 +97,28 @@ Linux 宿主和其余发行版的真实运行、完整 `tests/e2e.sh` 尚未复�
 
 `make check` 和显式开启真实 PTY 的 desktop race 检查通过；macOS app 的运行库打包及 ad hoc 签名通过；Linux ARM64 / Windows AMD64 桌面仅交叉编译。隔离 macOS Go VM 中的原生窗口 17 项专项验收通过，覆盖真实 shell / 容器 TTY、状态保留、resize、Ctrl+C、静默保持、非零退出码、进程回收、持续日志及 SIGTERM 退出。记录位于 `target/desktop-streams-check/`；测试 VM、临时配置和进程已清理，日常 Dev 实例未重启。底部终端面板、分屏和完整搜索入口仍未逐项复刻，其他待验证边界不变。
 
+### Kubernetes Ingress、存储列表与 k3s 设置（2026-12-02 增量）
+
+- `fabo k8s set` 对齐上游的 `--version TAG|default`、`--k3s-arg ARG`、`--clear-k3s-args`（也接受 `--flag=value`），另加 Fabo 自己的 `--ingress on|off`（打开时不带 `--disable traefik`）。三项都是默认值时节点标签不变，升级不重建已有节点。换版本时先拉镜像，再保存设置、重建节点。
+- 容器域名路由：没有容器匹配的名字，在集群有 TCP 80 的 LoadBalancer 时转给节点 80 端口，Host 头不变。Fabo 后缀以外只接受 `localhost`、`*.localhost` 和 IP 地址。LoadBalancer 转发与路由争端口的规则不变。
+- MyGo：Kubernetes 侧栏增加 Ingresses 和 Storage（Volume Claims / Storage Classes），设置页增加 Ingress 开关、k3s 版本和额外参数。
+
+`make check` 通过。在隔离的 `Fabo Dev.app`（`~/.fabo-dev`，路由端口 18080 / 18443，`KUBECONFIG` 指向临时文件）上实测，全部通过：
+
+| 检查 | 结果 |
+| --- | --- |
+| `--ingress on` 后启动 k3s v1.37.1-k3s1 | 20 s 就绪，Traefik Service 为 LoadBalancer 80 / 443 |
+| PVC 不写 StorageClass | 由 `local-path` 绑定 |
+| `whoami.fabo.localhost` 经路由 HTTP / HTTPS | 都返回 200，后端看到的 Host 不变 |
+| 未知名字 | Traefik 返回 404 |
+| 同名容器 `whoami` 存在时 | 路由交给容器（nginx），删除后回到 Ingress |
+| 运行中 `set --k3s-arg --kubelet-arg=max-pods=60` | 节点重建，max-pods 为 60，PV 中的文件保留，Ingress 约 14 s 后恢复 |
+| `set --ingress off --clear-k3s-args` | Traefik 被卸载，路由返回 404，节点标签恢复旧格式 |
+
+独立审查（Aster review）后修正：拉取失败不再先删除节点；恢复 LoadBalancer 从路由取端口的原有行为（LAN 模式和 Linux root 引擎不回退）；限制可转给集群的 Host；桌面保存时不再拆开含空格的已保存参数。修正后重新跑了 `make check`，并在新构建的开发包上复测：错误的版本标签拉取失败、设置未保存；`*.fabo.localhost` 的 HTTP / HTTPS 返回 200；`localhost` 到达 Traefik；`evil.example.com` 由路由返回 404。
+
+未实测：默认端口 80 / 443 上的正式安装、LAN 模式、Linux 宿主，以及真实窗口里的新列表和设置项（界面只由 `ui.Tester` 和截图覆盖）。
+
 ### 多语言（2026-11-14 增量）
 
 新增繁体中文、德语、西班牙语、法语、巴西葡萄牙语、意大利语、波兰语、俄语、土耳其语、日语、韩语、越南语和印度尼西亚语，连同原有简体中文和英文共 15 种。设置支持立即切换、保存与跟随系统；按上游规则匹配地区和旧语言标签，兼容旧 `zh` 设置，缺词回退英文。14 份译表各含 407 条桌面消息，覆盖导航、设置、资源操作、终端及日志入口；参数和覆盖检查纳入 desktop tests。desktop race 与 `make check` 通过；原生窗口 17 项专项覆盖各语言切换、保存、重启恢复、系统选项及旧设置兼容，app 签名检查与 Linux ARM64 / Windows AMD64 交叉编译通过（两者未实机运行）。记录位于 `target/language-check/`。详情见 [桌面多语言](languages.md)。首次语言选择引导仍待对齐；CLI、引擎输出和真实 Linux / Windows 桌面不在本轮验收范围。
@@ -139,7 +161,7 @@ Linux 宿主和其余发行版的真实运行、完整 `tests/e2e.sh` 尚未复�
 | 文件浏览增强 | 当前依赖运行中容器的 `ls`，仅列目录和文件名；待补文件信息、预览、下载及从桌面打开 Finder 文件位置等操作。Finder 只读浏览与容器 archive API 已有实现 | `ui/detail.rs`、`ui/index.html` |
 | 构建工作容器 | 构建页已对齐（见上文）；上游在容器列表里隐藏 `buildx_buildkit_*` 容器、在设置 → 构建里显示 BuildKit 镜像与缓存卷占用，本仓库的容器页仍列出构建器容器 | `ui/index.html` 的 `isBuildWorker`、`builderPref` |
 | 扫描历史 | 镜像分层、最新扫描、重新扫描、漏洞详情（描述、修复版本、来源分层、公告链接）和导出（CSV、JSON、CycloneDX SBOM）已有界面；待接扫描历史选择。引擎已有 `/fabo/images/scans` | `ui/index.html` 的扫描历史 / `savesbom`，`ui/mod.rs` |
-| Kubernetes 转发 | Pods / Services、持续日志、Pod 删除、集群启停和网络设置已有界面；待补 Pod / ClusterIP 的本地端口转发入口及生命周期管理。引擎已有 `/fabo/k8s/forward` 接口 | `ui/k8s.rs`、`ui/index.html` |
+| Kubernetes 转发 | Pods / Services / Ingresses / Storage、持续日志、Pod 删除、集群启停和集群设置已有界面；待补 Pod / ClusterIP 的本地端口转发入口及生命周期管理。引擎已有 `/fabo/k8s/forward` 接口 | `ui/k8s.rs`、`ui/index.html` |
 | 首次引导 | macOS launcher 的首次设置已实现；桌面尚无首次语言选择及 Linux 设置检查、修复、跳过和恢复流程 | `ui/lang.rs`、`ui/linux.rs` 的 `onboarding`、`ui/index.html` |
 | Import / Build with | `fabo import`、`fabo build-with` 已实现；桌面导入流程已对齐（设置 → 导入、列表底部提示条、查看窗口、切换 docker 的对话框与进度卡片）。Windows 窗口已有构建引擎选择（设置 → 构建，另有引擎时问一次）；macOS 窗口仍待补该入口。底部状态栏已显示 `docker → 引擎`，指向其他引擎时可打开切换对话框 | `buildwith.rs`、`ui/index.html` 的 `buildAsk` |
 | USB | 三个平台的 USB 页都已接上：Windows 经 fabo-win 和 usbipd-win，macOS 经 `fabo usb list --json` / `attach` / `detach`（首次 attach 装 helper），Linux 只列设备与 `--device` 路径。未做：上游显示的设备在容器里的 `/dev` 节点（引擎没有 `/fabo/usb/nodes`）、按名称猜设备类型图标 | `ui/index.html`、上游 `crates/kiri/src/usb.rs` 的 `ui_list`、`crates/kiri-win/src/usb.rs` |
@@ -262,7 +284,7 @@ Linux 宿主和其余发行版的真实运行、完整 `tests/e2e.sh` 尚未复�
 | 网络 | IPv4/IPv6 桥接和 IPAM、静态 IP/MAC、端口发布、动态网络连接、共享和 host 网络、别名 DNS、`--domainname`、`--link`、Mac 宿主服务访问。端口发布支持 TCP/UDP |
 | 存储 | 命名和匿名卷、嵌套 bind 下的镜像内容初始化、tmpfs、双向 `docker cp`、`diff`、`export`、`commit`。旧 Go 记录缺少匿名卷归属时保留卷数据 |
 | 镜像与构建 | 拉取、标签、归档导入导出、历史、清理、仓库登录和推送、Compose、BuildKit/Buildx、Apple Silicon 上的 Rosetta |
-| macOS 与桌面 | Go VM 启停、空闲休眠、资源设置，Finder 只读浏览，MyGo 主窗口（深浅主题、15 种语言、可折叠侧栏；概览、容器、镜像、卷、网络、构建历史（步骤、分层、安全扫描）、设置；详情坞含持续日志、交互式容器终端、文件浏览、环境变量与端口设置、镜像分层与安全扫描；仓库登录与凭据拉取；Kubernetes Pods / Services、持续 Pod 日志与集群管理；原生宿主多会话终端）、托盘 |
+| macOS 与桌面 | Go VM 启停、空闲休眠、资源设置，Finder 只读浏览，MyGo 主窗口（深浅主题、15 种语言、可折叠侧栏；概览、容器、镜像、卷、网络、构建历史（步骤、分层、安全扫描）、设置；详情坞含持续日志、交互式容器终端、文件浏览、环境变量与端口设置、镜像分层与安全扫描；仓库登录与凭据拉取；Kubernetes Pods / Services / Ingresses / Storage、持续 Pod 日志与集群管理；原生宿主多会话终端）、托盘 |
 | 安装与数据 | macOS 和 Linux 已验证 Rust 离线导入。Windows：WSL 引擎、Go 宿主、首次设置、更新、域名、代理中继、USB、资源、诊断、构建选择与 MSI 打包链已实现，平台验证范围见上表 |
 
 ## 最近一次全量回归的失败项

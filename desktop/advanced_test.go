@@ -186,7 +186,10 @@ func TestContainerDraftValidation(t *testing.T) {
 	}
 }
 
-const kubeFixture = `{"items":[{"kind":"Pod","metadata":{"namespace":"default","name":"web-1","uid":"uid-1"},"spec":{"nodeName":"fabo","containers":[{"name":"web","image":"nginx"},{"name":"side","image":"busybox"}]},"status":{"phase":"Running","podIP":"10.42.0.9","containerStatuses":[{"name":"web","ready":true,"restartCount":1,"state":{"running":{}}},{"name":"side","ready":false,"restartCount":3,"state":{"waiting":{"reason":"CrashLoopBackOff"}}}]}},{"kind":"Service","metadata":{"namespace":"default","name":"web"},"spec":{"type":"LoadBalancer","clusterIP":"10.43.0.5","ports":[{"port":8080,"targetPort":80,"protocol":"TCP"}]},"status":{"loadBalancer":{"ingress":[{"ip":"127.0.0.1"}]}}}]}`
+const kubeFixture = `{"items":[{"kind":"Pod","metadata":{"namespace":"default","name":"web-1","uid":"uid-1"},"spec":{"nodeName":"fabo","containers":[{"name":"web","image":"nginx"},{"name":"side","image":"busybox"}]},"status":{"phase":"Running","podIP":"10.42.0.9","containerStatuses":[{"name":"web","ready":true,"restartCount":1,"state":{"running":{}}},{"name":"side","ready":false,"restartCount":3,"state":{"waiting":{"reason":"CrashLoopBackOff"}}}]}},{"kind":"Service","metadata":{"namespace":"default","name":"web"},"spec":{"type":"LoadBalancer","clusterIP":"10.43.0.5","ports":[{"port":8080,"targetPort":80,"protocol":"TCP"}]},"status":{"loadBalancer":{"ingress":[{"ip":"127.0.0.1"}]}}},` +
+	`{"kind":"Ingress","metadata":{"namespace":"default","name":"shop"},"spec":{"ingressClassName":"traefik","rules":[{"host":"shop.fabo.local","http":{"paths":[{"path":"/","backend":{"service":{"name":"web","port":{"number":8080}}}}]}},{"http":{"paths":[{"path":"/api","backend":{"service":{"name":"api","port":{"name":"http"}}}}]}}]}},` +
+	`{"kind":"PersistentVolumeClaim","metadata":{"namespace":"default","name":"data-db-0"},"spec":{"storageClassName":"local-path","accessModes":["ReadWriteOnce"],"resources":{"requests":{"storage":"2Gi"}},"volumeName":"pvc-123"},"status":{"phase":"Bound","capacity":{"storage":"2Gi"}}},` +
+	`{"kind":"StorageClass","metadata":{"name":"local-path","annotations":{"storageclass.kubernetes.io/is-default-class":"true"}},"provisioner":"rancher.io/local-path","reclaimPolicy":"Delete","volumeBindingMode":"WaitForFirstConsumer"}]}`
 
 type kubeEngine struct {
 	mu         sync.Mutex
@@ -351,13 +354,17 @@ func TestKubernetesActionsUseLauncherAndConfirmDataLoss(t *testing.T) {
 	}
 	s.navigate(settingsPage)
 	s.settingsTab = indexSettings("kubernetes")
-	tt := ui.NewTester(s.view, 1180, 760)
+	tt := ui.NewTester(s.view, 1180, 1100)
 	click(t, tt, "Start")
 	s.kube.lan = true
 	s.kube.apiPort = "7443"
 	s.kube.sans = "192.168.1.9"
 	tt.Frame()
-	click(t, tt, "Save network settings")
+	s.kube.ingress = true
+	s.kube.version = "v1.36.2-k3s1"
+	s.kube.extraArgs = " --disable=servicelb   --debug "
+	tt.Frame()
+	click(t, tt, "Save cluster settings")
 	click(t, tt, "Save")
 	click(t, tt, "Delete cluster…")
 	click(t, tt, "Cancel")
@@ -366,7 +373,7 @@ func TestKubernetesActionsUseLauncherAndConfirmDataLoss(t *testing.T) {
 			t.Fatal("cancel deleted cluster")
 		}
 	}
-	if !reflect.DeepEqual(calls[0], []string{"k8s", "start"}) || !reflect.DeepEqual(calls[1], []string{"k8s", "set", "--lan", "on", "--tls-san", "192.168.1.9", "--port", "7443"}) {
+	if !reflect.DeepEqual(calls[0], []string{"k8s", "start"}) || !reflect.DeepEqual(calls[1], []string{"k8s", "set", "--lan", "on", "--tls-san", "192.168.1.9", "--port", "7443", "--ingress", "on", "--version", "v1.36.2-k3s1", "--clear-k3s-args", "--k3s-arg", "--disable=servicelb", "--k3s-arg", "--debug"}) {
 		t.Fatalf("launcher: %v", calls)
 	}
 }

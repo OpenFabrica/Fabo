@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,35 +21,84 @@ const kubernetesPage = "kubernetes"
 const kubernetesNode = "fabo-k8s"
 
 type kubernetesConfig struct {
-	LAN  bool     `json:"lan"`
-	SAN  []string `json:"tls_san"`
-	Port int      `json:"port"`
+	LAN     bool     `json:"lan"`
+	SAN     []string `json:"tls_san"`
+	Port    int      `json:"port"`
+	Ingress bool     `json:"ingress"`
+	Version string   `json:"version"`
+	K3sArgs []string `json:"k3s_args"`
+}
+
+type kubernetesKind struct{ kind, title, icon string }
+
+var kubernetesKinds = []kubernetesKind{
+	{"Pod", "Pods", "hexagon"},
+	{"Service", "Services", "plug"},
+	{"Ingress", "Ingresses", "globe"},
+	{"PersistentVolumeClaim", "Storage", "cylinder"},
+}
+
+const kubernetesKindQuery = "pods,services,ingresses,persistentvolumeclaims,storageclasses"
+
+func (s *desktop) kubernetesKind() kubernetesKind {
+	if s.kube.tab < 0 || s.kube.tab >= len(kubernetesKinds) {
+		return kubernetesKinds[0]
+	}
+	kind := kubernetesKinds[s.kube.tab]
+	if kind.kind == "PersistentVolumeClaim" && s.kube.storageView == 1 {
+		kind.kind = "StorageClass"
+	}
+	return kind
 }
 
 type kubeObject struct {
 	Kind     string
 	Metadata struct {
 		Namespace, Name, UID, CreationTimestamp, DeletionTimestamp string
-		Labels                                                     map[string]string
+		Labels, Annotations                                        map[string]string
 		OwnerReferences                                            []struct{ Kind string }
 	}
 	Spec struct {
-		NodeName, Type, ClusterIP string
-		Selector                  map[string]string
-		Containers                []struct{ Name, Image string }
-		InitContainers            []struct{ Name string }
-		Ports                     []struct {
+		NodeName, Type, ClusterIP                      string
+		IngressClassName, StorageClassName, VolumeName string
+		AccessModes                                    []string
+		Resources                                      struct{ Requests map[string]string }
+		Selector                                       map[string]string
+		Containers                                     []struct{ Name, Image string }
+		InitContainers                                 []struct{ Name string }
+		Ports                                          []struct {
 			Name, Protocol string
 			Port, NodePort int
 			TargetPort     any
 		}
+		Rules []kubeIngressRule
 	}
 	Status struct {
 		Phase, Reason, PodIP  string
+		Capacity              map[string]string
 		ContainerStatuses     []kubeContainerStatus
 		InitContainerStatuses []kubeContainerStatus
 		LoadBalancer          struct {
 			Ingress []struct{ IP, Hostname string }
+		}
+	}
+	Provisioner, ReclaimPolicy, VolumeBindingMode string
+}
+
+type kubeIngressRule struct {
+	Host string
+	HTTP *struct {
+		Paths []struct {
+			Path    string
+			Backend struct {
+				Service *struct {
+					Name string
+					Port struct {
+						Name   string
+						Number int
+					}
+				}
+			}
 		}
 	}
 }
@@ -68,6 +118,125 @@ type kubeContainerStatus struct {
 }
 
 func (o kubeObject) key() string { return o.Kind + "/" + o.Metadata.Namespace + "/" + o.Metadata.Name }
+
+func (o kubeObject) ingressHosts() []string {
+	var hosts []string
+	for _, rule := range o.Spec.Rules {
+		host := rule.Host
+		if host == "" {
+			host = "*"
+		}
+		if !slices.Contains(hosts, host) {
+			hosts = append(hosts, host)
+		}
+	}
+	return hosts
+}
+
+func (o kubeObject) isDefaultStorageClass() bool {
+	return o.Metadata.Annotations["storageclass.kubernetes.io/is-default-class"] == "true"
+}
+
+func (o kubeObject) size() string {
+	if size := o.Status.Capacity["storage"]; size != "" {
+		return size
+	}
+	return o.Spec.Resources.Requests["storage"]
+}
+
+func (o kubeObject) defaultMark() string {
+	if o.isDefaultStorageClass() {
+		return tr("默认", "Default")
+	}
+	return ""
+}
+
+func kubeColumns(kind string) []column {
+	cols := []column{{tr("名称", "Name"), 0, 1, false}, {tr("命名空间", "Namespace"), 150, 0, false}, {tr("状态", "Status"), 180, 0, false}, {tr("就绪", "Ready"), 80, 0, false}}
+	switch kind {
+	case "Service":
+		cols[2].title = tr("类型", "Type")
+		cols[3] = column{"Cluster IP", 145, 0, false}
+	case "Ingress":
+		cols[2].title = tr("主机", "Hosts")
+		cols[3] = column{"Class", 110, 0, false}
+	case "PersistentVolumeClaim":
+		cols[3] = column{tr("容量", "Capacity"), 100, 0, false}
+	case "StorageClass":
+		cols[1] = column{"Provisioner", 200, 0, false}
+		cols[2].title = "Reclaim Policy"
+		cols[3] = column{tr("默认", "Default"), 80, 0, false}
+	}
+	return cols
+}
+
+func (o kubeObject) cells() [3]string {
+	switch o.Kind {
+	case "Service":
+		return [3]string{o.Metadata.Namespace, o.Spec.Type, o.Spec.ClusterIP}
+	case "Ingress":
+		return [3]string{o.Metadata.Namespace, strings.Join(o.ingressHosts(), ", "), o.Spec.IngressClassName}
+	case "PersistentVolumeClaim":
+		return [3]string{o.Metadata.Namespace, o.Status.Phase, o.size()}
+	case "StorageClass":
+		return [3]string{o.Provisioner, o.ReclaimPolicy, o.defaultMark()}
+	}
+	return [3]string{o.Metadata.Namespace, o.status(), o.readiness()}
+}
+
+func (o kubeObject) ingressPaths() []field {
+	var fields []field
+	for _, rule := range o.Spec.Rules {
+		host := rule.Host
+		if host == "" {
+			host = "*"
+		}
+		if rule.HTTP == nil {
+			continue
+		}
+		for _, path := range rule.HTTP.Paths {
+			backend := ""
+			if service := path.Backend.Service; service != nil {
+				port := service.Port.Name
+				if service.Port.Number != 0 {
+					port = strconv.Itoa(service.Port.Number)
+				}
+				backend = service.Name + ":" + port
+			}
+			fields = append(fields, field{host, path.Path + " → " + backend})
+		}
+	}
+	return fields
+}
+
+func (o kubeObject) details() []field {
+	var fields []field
+	switch o.Kind {
+	case "Pod":
+		fields = []field{{tr("状态", "Status"), o.status()}, {"IP", o.Status.PodIP}, {"Node", o.Spec.NodeName}, {tr("重启次数", "Restarts"), strconv.Itoa(o.restarts())}}
+		for _, v := range o.Spec.Containers {
+			fields = append(fields, field{v.Name, v.Image})
+		}
+	case "Service":
+		fields = []field{{tr("类型", "Type"), o.Spec.Type}, {"Cluster IP", o.Spec.ClusterIP}}
+		for _, v := range o.Spec.Ports {
+			fields = append(fields, field{v.Name, fmt.Sprintf("%d → %v/%s", v.Port, v.TargetPort, v.Protocol)})
+		}
+		for _, v := range o.Status.LoadBalancer.Ingress {
+			fields = append(fields, field{"Ingress", v.IP + v.Hostname})
+		}
+	case "Ingress":
+		fields = append([]field{{"Class", o.Spec.IngressClassName}}, o.ingressPaths()...)
+		for _, v := range o.Status.LoadBalancer.Ingress {
+			fields = append(fields, field{"Address", v.IP + v.Hostname})
+		}
+	case "PersistentVolumeClaim":
+		fields = []field{{tr("状态", "Status"), o.Status.Phase}, {"StorageClass", o.Spec.StorageClassName}, {tr("容量", "Capacity"), o.size()}, {"Access Modes", strings.Join(o.Spec.AccessModes, ", ")}, {"Volume", o.Spec.VolumeName}}
+	case "StorageClass":
+		fields = []field{{"Provisioner", o.Provisioner}, {"Reclaim Policy", o.ReclaimPolicy}, {"Volume Binding Mode", o.VolumeBindingMode}, {tr("默认", "Default"), o.defaultMark()}}
+	}
+	return fields
+}
 func (o kubeObject) readiness() string {
 	n := 0
 	for _, c := range o.Status.ContainerStatuses {
@@ -160,8 +329,11 @@ type kubernetesUI struct {
 	logsPrevious           bool
 	configLoaded           bool
 	configProblem          string
-	lan                    bool
+	lan, ingress           bool
+	storageView            int
 	sans, apiPort          string
+	version, extraArgs     string
+	savedArgs              []string
 }
 
 func (e engineClient) kubectl(ctx context.Context, background bool, args ...string) (string, error) {
@@ -197,7 +369,7 @@ func (e engineClient) kubernetes(ctx context.Context) (kubernetesState, error) {
 	if !node.State.Running {
 		return result, nil
 	}
-	out, err := e.kubectl(ctx, true, "get", "pods,services", "-A", "-o", "json", "--request-timeout=15s")
+	out, err := e.kubectl(ctx, true, "get", kubernetesKindQuery, "-A", "-o", "json", "--request-timeout=15s")
 	if err != nil {
 		return result, err
 	}
@@ -249,6 +421,18 @@ func (s *desktop) kubernetesAction(args ...string) {
 func (s *desktop) kubernetesView(c *ui.Context, p palette) {
 	busy := s.working["k8s"]
 	toolbar(c, func() {
+		if s.kubernetesKind().title == "Storage" && s.kube.state == "running" {
+			counts := []int{0, 0}
+			for _, o := range s.kube.items {
+				switch o.Kind {
+				case "PersistentVolumeClaim":
+					counts[0]++
+				case "StorageClass":
+					counts[1]++
+				}
+			}
+			filters(c.Key("k8s-storage"), p, "Storage", &s.kube.storageView, []string{"Volume Claims", "Storage Classes"}, counts)
+		}
 		ui.Box(c).Grow(1)
 		if busy {
 			label(c, tr("正在配置 Kubernetes…", "Configuring Kubernetes…"), p.muted)
@@ -277,11 +461,8 @@ func (s *desktop) kubernetesView(c *ui.Context, p palette) {
 		empty(c, p, "helm", text, "")
 		return
 	}
-	cols := []column{{tr("名称", "Name"), 0, 1, false}, {tr("命名空间", "Namespace"), 150, 0, false}, {tr("状态", "Status"), 180, 0, false}, {tr("就绪", "Ready"), 80, 0, false}}
-	if s.kube.tab == 1 {
-		cols[2].title = tr("类型", "Type")
-		cols[3] = column{"Cluster IP", 145, 0, false}
-	}
+	kind := s.kubernetesKind().kind
+	cols := kubeColumns(kind)
 	narrow, tight := s.narrow(), s.tight()
 	var hidden []int
 	switch {
@@ -294,35 +475,20 @@ func (s *desktop) kubernetesView(c *ui.Context, p palette) {
 	if !s.dockMax {
 		ui.Scroll(c.Key("k8s-items")).FillWidth().Grow(1).MinHeight(0).Children(func() {
 			for _, o := range s.kube.items {
-				kind := "Pod"
-				if s.kube.tab == 1 {
-					kind = "Service"
-				}
 				if o.Kind != kind || !strings.Contains(strings.ToLower(o.Metadata.Namespace+"/"+o.Metadata.Name), strings.ToLower(s.search)) {
 					continue
 				}
+				values := o.cells()
 				s.tableRow(c.Key(o.key()), p, o.key(), o.Metadata.Name, 0, nil, func() {
 					cell(c, 0, 1).Children(func() { label(c, o.Metadata.Name, p.text) })
 					if !narrow {
-						cell(c, 150, 0).Children(func() { label(c, o.Metadata.Namespace, p.muted) })
+						cell(c, cols[1].width, 0).Children(func() { label(c, values[0], p.muted) })
 					}
 					if !tight {
-						cell(c, 180, 0).Children(func() {
-							if kind == "Pod" {
-								label(c, o.status(), p.text)
-							} else {
-								label(c, o.Spec.Type, p.text)
-							}
-						})
+						cell(c, cols[2].width, 0).Children(func() { label(c, values[1], p.text) })
 					}
 					if !narrow {
-						cell(c, cols[3].width, 0).Children(func() {
-							if kind == "Pod" {
-								label(c, o.readiness(), p.muted)
-							} else {
-								label(c, o.Spec.ClusterIP, p.muted)
-							}
-						})
+						cell(c, cols[3].width, 0).Children(func() { label(c, values[2], p.muted) })
 					}
 				}, func() {})
 			}
@@ -347,26 +513,30 @@ func (s *desktop) kubernetesDock(c *ui.Context, p palette, o kubeObject) {
 		}
 	}, func(tab int) {
 		if tab == 0 {
-			fields := []field{{tr("名称", "Name"), o.Metadata.Name}, {tr("命名空间", "Namespace"), o.Metadata.Namespace}, {tr("创建时间", "Created"), o.Metadata.CreationTimestamp}}
-			if o.Kind == "Pod" {
-				fields = append(fields, field{tr("状态", "Status"), o.status()}, field{"IP", o.Status.PodIP}, field{"Node", o.Spec.NodeName}, field{tr("重启次数", "Restarts"), strconv.Itoa(o.restarts())})
-				for _, v := range o.Spec.Containers {
-					fields = append(fields, field{v.Name, v.Image})
-				}
-			} else {
-				fields = append(fields, field{tr("类型", "Type"), o.Spec.Type}, field{"Cluster IP", o.Spec.ClusterIP})
-				for _, v := range o.Spec.Ports {
-					fields = append(fields, field{v.Name, fmt.Sprintf("%d → %v/%s", v.Port, v.TargetPort, v.Protocol)})
-				}
-				for _, v := range o.Status.LoadBalancer.Ingress {
-					fields = append(fields, field{"Ingress", v.IP + v.Hostname})
-				}
+			fields := []field{{tr("名称", "Name"), o.Metadata.Name}}
+			if o.Metadata.Namespace != "" {
+				fields = append(fields, field{tr("命名空间", "Namespace"), o.Metadata.Namespace})
+			}
+			fields = append(fields, field{tr("创建时间", "Created"), o.Metadata.CreationTimestamp})
+			fields = append(fields, o.details()...)
+			if o.Kind == "Ingress" {
+				fields = append(fields, s.ingressLinks(o)...)
 			}
 			keyValues(c, p, fields)
 			return
 		}
 		s.podLogsTab(c, p, o)
 	})
+}
+
+func (s *desktop) ingressLinks(o kubeObject) []field {
+	var links []field
+	for _, host := range o.ingressHosts() {
+		if !strings.Contains(host, "*") {
+			links = append(links, field{"URL", s.routerURL(host)})
+		}
+	}
+	return links
 }
 
 func (s *desktop) deletePod(o kubeObject) {
@@ -451,6 +621,14 @@ func (s *desktop) loadKubernetesConfig() {
 		cfg.Port = 6443
 	}
 	s.kube.lan, s.kube.sans, s.kube.apiPort = cfg.LAN, strings.Join(cfg.SAN, ","), strconv.Itoa(cfg.Port)
+	s.kube.ingress, s.kube.version, s.kube.extraArgs, s.kube.savedArgs = cfg.Ingress, cfg.Version, strings.Join(cfg.K3sArgs, " "), cfg.K3sArgs
+}
+
+func (k *kubernetesUI) k3sArgs() []string {
+	if k.extraArgs == strings.Join(k.savedArgs, " ") {
+		return k.savedArgs
+	}
+	return strings.Fields(k.extraArgs)
 }
 
 func (s *desktop) kubernetesPane(c *ui.Context, p palette) {
@@ -482,14 +660,19 @@ func (s *desktop) kubernetesPane(c *ui.Context, p palette) {
 	})
 	input(c, p, "k8s-port", tr("API 端口", "API port"), "6443", &s.kube.apiPort, false).Disabled(busy || s.launcher == nil)
 	input(c, p, "k8s-san", tr("证书额外域名或 IP", "Additional certificate names or IPs"), "example.local,192.168.1.10", &s.kube.sans, false).Disabled(busy || s.launcher == nil)
-	remark(c, p, tr("保存网络设置会重建节点，保留集群数据。", "Saving network settings recreates the node and keeps cluster data."))
+	pref(c, p, "Ingress", tr("没有容器对应的 *.fabo.local 名称转给集群的 Ingress。", "*.fabo.local names that match no container go to the cluster's ingress."), func() {
+		ui.Checkbox(c, &s.kube.ingress, tr("启用 Ingress（Traefik）", "Enable ingress (Traefik)")).Disabled(busy || s.launcher == nil)
+	})
+	input(c, p, "k8s-version", tr("k3s 版本", "k3s version"), tr("默认", "Default"), &s.kube.version, false).Disabled(busy || s.launcher == nil)
+	input(c, p, "k8s-args", tr("额外 k3s 参数", "Extra k3s arguments"), "--disable=servicelb", &s.kube.extraArgs, false).Disabled(busy || s.launcher == nil)
+	remark(c, p, tr("保存设置会重建节点，保留集群数据。", "Saving settings recreates the node and keeps cluster data."))
 	if s.kube.configProblem != "" {
 		remark(c, p, s.kube.configProblem)
 	}
 	if s.kube.problem != "" {
 		remark(c, p, s.kube.problem)
 	}
-	if button(c.Key("save-k8s"), p, tr("保存网络设置", "Save network settings"), "", primaryButton, busy || s.launcher == nil) {
+	if button(c.Key("save-k8s"), p, tr("保存集群设置", "Save cluster settings"), "", primaryButton, busy || s.launcher == nil) {
 		port, err := strconv.Atoi(s.kube.apiPort)
 		if err != nil || port < 1024 || port > 65535 {
 			s.kube.configProblem = tr("端口须为 1024–65535", "Port must be 1024–65535")
@@ -499,8 +682,18 @@ func (s *desktop) kubernetesPane(c *ui.Context, p palette) {
 		if s.kube.lan {
 			lan = "on"
 		}
-		sans := s.kube.sans
-		s.pending = &confirmation{tr("保存 Kubernetes 网络设置？", "Save Kubernetes network settings?"), tr("节点将重建，集群数据会保留。", "The node will be recreated. Cluster data is retained."), tr("保存", "Save"), func() { s.kubernetesAction("set", "--lan", lan, "--tls-san", sans, "--port", strconv.Itoa(port)) }}
+		ingress, version := "off", strings.TrimSpace(s.kube.version)
+		if s.kube.ingress {
+			ingress = "on"
+		}
+		if version == "" {
+			version = "default"
+		}
+		args := []string{"set", "--lan", lan, "--tls-san", s.kube.sans, "--port", strconv.Itoa(port), "--ingress", ingress, "--version", version, "--clear-k3s-args"}
+		for _, arg := range s.kube.k3sArgs() {
+			args = append(args, "--k3s-arg", arg)
+		}
+		s.pending = &confirmation{tr("保存 Kubernetes 设置？", "Save Kubernetes settings?"), tr("节点将重建，集群数据会保留。", "The node will be recreated. Cluster data is retained."), tr("保存", "Save"), func() { s.kubernetesAction(args...) }}
 	}
 	pref(c, p, tr("删除集群", "Delete cluster"), tr("删除节点和所有集群数据，无法撤销。", "Delete the node and all cluster data permanently."), func() {
 		if button(c, p, tr("删除集群…", "Delete cluster…"), "trash", dangerButton, busy || s.launcher == nil) {

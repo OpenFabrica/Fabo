@@ -4,6 +4,7 @@ package localengine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
@@ -187,11 +188,28 @@ func (e *Engine) domainPort(ctx context.Context, target domainTarget) uint16 {
 
 // DialDomain resolves the current run and opens a stream to its HTTP service.
 func (e *Engine) DialDomain(ctx context.Context, host string) (net.Conn, error) {
-	_, name := domainHost(host)
-	if e == nil || name == "" {
+	if e == nil {
 		return nil, errMissing
 	}
-	return e.dialService(ctx, name)
+	if _, name := domainHost(host); name != "" {
+		if conn, err := e.dialService(ctx, name); !errors.Is(err, errMissing) {
+			return conn, err
+		}
+	} else if !isLocalHostName(host) {
+		return nil, errMissing
+	}
+	return e.dialKubernetesIngress(ctx)
+}
+
+func isLocalHostName(host string) bool {
+	if name, _, err := net.SplitHostPort(host); err == nil {
+		host = name
+	}
+	host = strings.ToLower(strings.TrimSuffix(strings.Trim(host, "[]"), "."))
+	if _, err := netip.ParseAddr(host); err == nil {
+		return true
+	}
+	return host == "localhost" || strings.HasSuffix(host, ".localhost")
 }
 
 // DialContainer opens a stream to a running container's HTTP service,

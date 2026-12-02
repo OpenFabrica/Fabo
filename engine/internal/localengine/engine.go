@@ -198,6 +198,7 @@ type runAttempt struct {
 	ports            *publishedPorts
 	kubernetesPorts  map[kubernetesPort]*publishedPorts
 	kubernetesShares map[uint16]*publishedPorts
+	kubeServicePorts map[kubernetesPort]bool
 	proxyNetwork     containerProxyNetwork
 	joinedEnv        []string
 	code             int32

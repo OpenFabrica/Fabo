@@ -131,8 +131,9 @@ The window is a light grey shell holding the title strip and the sidebar, with t
 - **Volumes and networks.** Both list the containers using them, which open
   the container. A volume in use, a network in use and the three built-in
   networks cannot be removed.
-- **Kubernetes.** Pods and Services are read through kubectl in the existing
-  k3s node. The dock shows details and live Pod logs, starting with 2,000
+- **Kubernetes.** Pods, Services, Ingresses and Storage (PersistentVolumeClaims
+  and StorageClasses) are read through kubectl in the existing k3s node. An
+  Ingress shows its rules and a link for each named host. The dock shows details and live Pod logs, starting with 2,000
   lines, with a container and previous-run choice. Pod deletion asks for confirmation.
   Browsing never starts the cluster, and passive execs use background headers.
 - **Builds.** BuildKit's own history of `docker build`, `docker buildx
@@ -894,7 +895,19 @@ nodes in their own `/dev`, including the kernel log device used by kubelet.
 
 While the node runs, the Go daemon queries k3s for LoadBalancer services.
 It publishes their TCP and UDP ports using the node's API listener scope,
-loopback by default or all interfaces in LAN mode. The former Advanced tools
+loopback by default or all interfaces in LAN mode. Like a container's
+published port, a LoadBalancer port takes a TCP port from the container
+domain router. On macOS an unprivileged daemon cannot bind a loopback port
+below 1024, so without LAN mode ports 80 and 443 of an ingress controller
+are not forwarded and are reached through the domain router instead (see
+Container domains). In LAN mode the forward binds the wildcard address and
+takes the router's port, as before.
+
+`fabo k8s set --ingress on` starts k3s without `--disable traefik`.
+`--version` selects the `rancher/k3s` tag and `--k3s-arg` appends
+arguments to `k3s server`. When all three keep their defaults, the
+node's `dev.fabo.k8s.config` label is the same as before they existed,
+so an existing node is not recreated by an upgrade. The former Advanced tools
 window could request a loopback TCP forward to a pod or ClusterIP service;
 the MyGo window has not taken over that control yet.
 The Go agent routes only the cluster's default pod and service ranges
@@ -2237,6 +2250,25 @@ lookups there. There is no `https` switch on Windows. See docs/windows.md.
 
 The daemon binds both replacement ports before saving the setting or
 closing a previous listener. A container publishing a router's TCP port
+A name no running container answers to goes to the Kubernetes cluster when
+the `fabo-k8s` node runs and the cluster's last LoadBalancer query listed
+TCP port 80. The router dials the node's address on port 80 and keeps the
+request's Host header, so the ingress controller routes by its rules.
+Outside the two Fabo suffixes, only `localhost`, `*.localhost` and IP
+literals take the same path; any other Host answers 404, so a page that
+rebinds its own domain to the loopback address cannot reach the cluster.
+Without such a cluster the router answers 404, as before. A failed
+connection to the cluster answers 502.
+
+```mermaid
+flowchart LR
+    Request[HTTP or HTTPS request] --> Match{Fabo name of a running container?}
+    Match -->|yes| Container[Container HTTP service]
+    Match -->|no| LB{k8s LoadBalancer on TCP 80?}
+    LB -->|yes| Ingress[Node port 80: ingress controller]
+    LB -->|no| NotFound[404]
+```
+
 takes precedence while it owns the port. The router tries to reclaim the
 port every three seconds. Accepted requests remain on their original
 connection when a listener moves.

@@ -112,13 +112,7 @@ func OpenDomains(ctx context.Context, dir, tlsDir string, defaults bool, dial fu
 			IdleTimeout:       30 * time.Second,
 			MaxHeaderBytes:    64 << 10,
 			BaseContext:       func(net.Listener) context.Context { return ctx },
-			Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if _, name := domainHost(r.Host); name == "" {
-					http.Error(w, "Container domain not found", http.StatusNotFound)
-					return
-				}
-				proxy.ServeHTTP(w, r)
-			}),
+			Handler:           proxy,
 		}
 		// Match the standard Linux service's HTTP default. HTTPS is
 		// enabled there when its ports are explicitly configured.
